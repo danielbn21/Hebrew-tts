@@ -1,0 +1,19 @@
+services:
+  hebrew-tts:
+    build:
+      context: .
+      args:
+        PHONIKUD_TTS_REF: main      # or a tag/commit SHA to pin
+        CACHEBUST: "0"              # update.sh sets this to force a fresh pull
+    image: hebrew-tts-server:latest
+    container_name: hebrew-tts
+    restart: unless-stopped
+    ports:
+      - "10200:10200"
+    volumes:
+      - hebrew-tts-data:/data       # models + voices (add extra voices here)
+    # environment:
+    #   FORCE_MODEL_REFRESH: "1"    # re-download models on next start
+
+volumes:
+  hebrew-tts-data:
