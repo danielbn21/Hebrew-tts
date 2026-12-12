@@ -12,8 +12,15 @@ services:
       - "10200:10200"
     volumes:
       - hebrew-tts-data:/data       # models + voices (add extra voices here)
-    # environment:
-    #   FORCE_MODEL_REFRESH: "1"    # re-download models on next start
+    environment:
+      # Speed per language, as Piper "length_scale": LOWER = FASTER, 1.0 = normal.
+      # e.g. 0.8 is ~25% faster, 1.25 is ~20% slower.
+      HE_LENGTH_SCALE: "1.0"
+      EN_LENGTH_SCALE: "1.0"
+      # English voice: any Piper voice .onnx URL (its .onnx.json is fetched automatically).
+      # Leave commented to keep the default (en_US joe).
+      # EN_VOICE_URL: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx"
+      # FORCE_MODEL_REFRESH: "1"    # re-download models on next start
 
 volumes:
   hebrew-tts-data:
