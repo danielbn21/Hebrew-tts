@@ -88,7 +88,7 @@ object AudioDecoder {
             if (channels > 1) pcm = downmix(pcm, channels)
             return Pcm(sampleRate, pcm)
         } finally {
-            try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.stop() } catch (e: Exception) { /* ignore */ }
             codec?.release()
             extractor.release()
         }
