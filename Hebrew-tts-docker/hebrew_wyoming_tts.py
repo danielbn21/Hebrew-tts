@@ -234,6 +234,10 @@ class HebrewTTSHandler(AsyncEventHandler):
 
 async def main():
     logging.basicConfig(level=logging.INFO)
+    _LOGGER.info(
+        f"Server defaults: he_voice={DEFAULT_HE_VOICE} he_length_scale={DEFAULT_HE_SPEED} | "
+        f"en_voice={DEFAULT_EN_VOICE} en_length_scale={DEFAULT_EN_SPEED} | rate={OUTPUT_RATE}"
+    )
     _LOGGER.info("Loading Phonikud model...")
     phonikud = Phonikud(PHONIKUD_MODEL)
 
