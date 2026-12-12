@@ -1,11 +1,9 @@
-# Hebrew TTS — Local Hebrew/English Text-to-Speech
+# Hebrew TTS — Windows Client
 
-A fully local, self-hosted text-to-speech system for Hebrew and English, built on top of [phonikud-tts](https://github.com/thewh1teagle/phonikud-tts) and the [Wyoming Protocol](https://github.com/rhasspy/wyoming).
+A Windows system-tray app that reads selected text aloud in Hebrew and English. Part of the [Hebrew TTS](../README.md) project, built on [phonikud-tts](https://github.com/thewh1teagle/phonikud-tts) and the [Wyoming Protocol](https://github.com/rhasspy/wyoming).
 
-The system has two parts:
-
-- **`hebrew_wyoming_tts.py`** — a Wyoming TTS server that runs on a Linux machine (tested on Proxmox LXC). It auto-discovers voice models, handles Hebrew diacritization, and serves audio over the network.
-- **`hebrew_reader.py`** — a Windows background app with a system tray icon. Press a hotkey to read any selected text aloud using the Piper server, with automatic fallback to Windows TTS if the server is unavailable.
+- **`hebrew_reader.py`** (this folder) — the Windows app. Press a hotkey to read any selected text aloud using the TTS server, with automatic fallback to Windows TTS if the server is unavailable.
+- **The server** — a Wyoming TTS server on a Linux machine. The easiest way to run it is the Docker container in [`Hebrew-tts-docker/`](../Hebrew-tts-docker/README.md). A manual (non-Docker) setup is described in Part 1 below.
 
 ---
 
@@ -46,7 +44,15 @@ Home Assistant (optional)
 
 ---
 
-## Part 1 — Server Setup (Linux / Proxmox LXC)
+## Part 1 — Server Setup
+
+### Recommended: Docker
+
+See [`Hebrew-tts-docker/README.md`](../Hebrew-tts-docker/README.md). It's two commands, and it also covers per-language speed and changing the English voice.
+
+### Alternative: manual install (Linux / Proxmox LXC)
+
+Use this only if you don't want Docker.
 
 ### Prerequisites
 
@@ -119,16 +125,16 @@ uv add wyoming numpy
 
 ### 8. Copy the server script
 
-Copy `hebrew_wyoming_tts.py` from this repo into your `phonikud-tts` folder.
+Copy `hebrew_wyoming_tts.py` from [`Hebrew-tts-docker/`](../Hebrew-tts-docker/hebrew_wyoming_tts.py) into your `phonikud-tts` folder. (Use that copy: it is the maintained one and supports the `HE_LENGTH_SCALE` / `EN_LENGTH_SCALE` / `EN_VOICE` environment variables.)
 
 Edit the paths at the top of the file if needed:
 
 ```python
 PHONIKUD_MODEL   = "/root/phonikud-tts/phonikud-1.0.int8.onnx"
 VOICES_DIR       = Path("/root/phonikud-tts/voices")
-DEFAULT_HE_VOICE = "he/shaul"
-DEFAULT_EN_VOICE = "en/joe"
 ```
+
+Voices and speeds are set with environment variables instead (for example in the systemd unit below): `HE_VOICE`, `EN_VOICE`, `HE_LENGTH_SCALE`, `EN_LENGTH_SCALE`.
 
 ### 9. Test the server
 
@@ -156,6 +162,7 @@ Type=simple
 User=root
 WorkingDirectory=/root/phonikud-tts
 ExecStart=/root/.local/bin/uv run python hebrew_wyoming_tts.py
+# Environment=EN_LENGTH_SCALE=0.85
 Restart=always
 RestartSec=5
 SuccessExitStatus=143
@@ -232,6 +239,7 @@ Right-click the tray icon → **Settings / Voices / Speed**
 
 - **Piper Hebrew** — choose voice and speed for Hebrew segments
 - **Piper English** — choose voice and speed for English segments  
+  (These are sent with every request and **override the server's defaults**. Speed is Piper's `length_scale`: lower = faster.)
 - **Windows TTS** — choose from installed Windows voices (including Natural/OneCore voices)
 - **Hotkeys** — customize both hotkeys
 - **Debug logging** — toggle verbose logging to `hebrew_tts.log`
@@ -285,18 +293,9 @@ data:
 
 ---
 
-## Credits & References
+## Credits
 
-| Project | Link |
-|---|---|
-| phonikud-tts (Hebrew TTS engine) | [github.com/thewh1teagle/phonikud-tts](https://github.com/thewh1teagle/phonikud-tts) |
-| phonikud (Hebrew diacritization) | [github.com/thewh1teagle/phonikud](https://github.com/thewh1teagle/phonikud) |
-| Hebrew voice checkpoints | [huggingface.co/thewh1teagle/phonikud-tts-checkpoints](https://huggingface.co/thewh1teagle/phonikud-tts-checkpoints) |
-| Live demo (HuggingFace Space) | [huggingface.co/spaces/thewh1teagle/phonikud-tts](https://huggingface.co/spaces/thewh1teagle/phonikud-tts) |
-| Piper TTS | [github.com/rhasspy/piper](https://github.com/rhasspy/piper) |
-| Piper English voices | [huggingface.co/rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) |
-| Piper voice samples | [rhasspy.github.io/piper-samples](https://rhasspy.github.io/piper-samples/) |
-| Wyoming Protocol | [github.com/rhasspy/wyoming](https://github.com/rhasspy/wyoming) |
+See the full list in the [main README](../README.md#credits).
 
 ---
 

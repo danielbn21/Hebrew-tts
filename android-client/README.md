@@ -1,5 +1,7 @@
 # Hebrew TTS for Android (via Home Assistant)
 
+> Part of the [Hebrew TTS](../README.md) project. The server this app talks to (through Home Assistant) is in [`Hebrew-tts-docker/`](../Hebrew-tts-docker/README.md).
+
 An Android **system text-to-speech engine** that sends text to your Home Assistant TTS
 entity (the one already connected to your Hebrew/English Wyoming server) and plays the
 result. Because it is a real system engine, anything that speaks through Android's
@@ -19,6 +21,12 @@ Select text -> Android TTS framework -> this app
 
 While Android plays chunk N, the app is already fetching chunk N+1, so long text
 starts quickly. No third-party libraries are used.
+
+## Before you start
+
+1. Run the [Docker server](../Hebrew-tts-docker/README.md).
+2. In Home Assistant add the **Wyoming Protocol** integration pointing at `<server-ip>:10200`. This creates a `tts.*` entity.
+3. Create a long-lived access token (HA profile → Security).
 
 ## Build (no Android Studio needed): GitHub builds the APK for you
 
@@ -74,10 +82,16 @@ if it is not the default yet.
 
 ## Limitations
 
-- **Speed and pitch are applied on the phone**, not by the voice model, because Home Assistant
-  rejects options its TTS entity doesn't declare, so a speed value can't reach the server.
-  The app uses its own Speed/Pitch sliders multiplied by Android's speech-rate and pitch
-  settings. Values far from 1.0 (roughly below 0.7 or above 1.6) can sound slightly processed.
+- **The app's Speed and Pitch sliders are applied on the phone**, by time-stretching the
+  received audio, because Home Assistant rejects options its TTS entity doesn't declare, so
+  a value can't be sent to the server. They are multiplied with Android's own speech-rate and
+  pitch settings. Values far from 1.0 (roughly below 0.7 or above 1.6) can sound slightly processed.
+- **For better quality, set speed on the server instead**, separately for Hebrew and English,
+  using `HE_LENGTH_SCALE` / `EN_LENGTH_SCALE` (see the [server README](../Hebrew-tts-docker/README.md#speed-per-language)).
+  Keep the app's Speed slider at 1.0 so the two don't stack. The English voice can be changed
+  there too (`EN_VOICE_URL`).
+- **Home Assistant caches audio** per message. After changing server settings, run the
+  `tts.clear_cache` action in Developer Tools or test with new text.
 - **Needs a connection** to Home Assistant. There is no offline fallback.
 - **Small gaps or clicks** between chunks are possible because each chunk is a separate MP3.
 - **Cleartext HTTP is allowed** so plain `http://` Home Assistant addresses work. Use
