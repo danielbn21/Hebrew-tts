@@ -10,8 +10,20 @@ HF=https://huggingface.co
 PHONIKUD_URL="${PHONIKUD_MODEL_URL:-$HF/thewh1teagle/phonikud-onnx/resolve/main/phonikud-1.0.int8.onnx}"
 HE_ONNX_URL="${HE_VOICE_URL:-$HF/thewh1teagle/phonikud-tts-checkpoints/resolve/main/shaul.onnx}"
 HE_CONF_URL="${HE_VOICE_CONFIG_URL:-$HF/thewh1teagle/phonikud-tts-checkpoints/resolve/main/model.config.json}"
-EN_ONNX_URL="${EN_VOICE_URL:-$HF/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx}"
-EN_CONF_URL="${EN_VOICE_CONFIG_URL:-$HF/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx.json}"
+
+# English voice: set EN_VOICE_URL to any Piper .onnx URL. The config defaults to the
+# same URL + ".json", and the local name is taken from the file name.
+if [[ -n "${EN_VOICE_URL:-}" ]]; then
+  EN_ONNX_URL="$EN_VOICE_URL"
+  EN_NAME="$(basename "${EN_VOICE_URL%%\?*}" .onnx)"
+  EN_CONF_URL="${EN_VOICE_CONFIG_URL:-${EN_VOICE_URL%%\?*}.json}"
+else
+  EN_ONNX_URL="$HF/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx"
+  EN_CONF_URL="${EN_VOICE_CONFIG_URL:-$EN_ONNX_URL.json}"
+  EN_NAME="joe"
+fi
+# The server picks this voice for English (override by setting EN_VOICE yourself).
+export EN_VOICE="${EN_VOICE:-en/$EN_NAME}"
 
 mkdir -p "$DATA/voices/he" "$DATA/voices/en"
 
@@ -25,8 +37,8 @@ fetch() {  # fetch <url> <dest>  (only if missing, or FORCE_MODEL_REFRESH=1)
 fetch "$PHONIKUD_URL" "$DATA/phonikud-1.0.int8.onnx"
 fetch "$HE_ONNX_URL"  "$DATA/voices/he/shaul.onnx"
 fetch "$HE_CONF_URL"  "$DATA/voices/he/shaul.onnx.json"
-fetch "$EN_ONNX_URL"  "$DATA/voices/en/joe.onnx"
-fetch "$EN_CONF_URL"  "$DATA/voices/en/joe.onnx.json"
+fetch "$EN_ONNX_URL"  "$DATA/voices/en/$EN_NAME.onnx"
+fetch "$EN_CONF_URL"  "$DATA/voices/en/$EN_NAME.onnx.json"
 
 ln -sfn "$DATA/phonikud-1.0.int8.onnx" "$APP/phonikud-1.0.int8.onnx"
 rm -rf "$APP/voices" && ln -sfn "$DATA/voices" "$APP/voices"

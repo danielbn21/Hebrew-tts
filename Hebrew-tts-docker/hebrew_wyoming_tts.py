@@ -15,6 +15,7 @@ The client sends per-language settings in the event data:
 
 import asyncio
 import logging
+import os
 import numpy as np
 from pathlib import Path
 
@@ -28,9 +29,26 @@ _LOGGER = logging.getLogger(__name__)
 
 PHONIKUD_MODEL   = "/root/phonikud-tts/phonikud-1.0.int8.onnx"
 VOICES_DIR       = Path("/root/phonikud-tts/voices")
-DEFAULT_HE_VOICE = "he/shaul"
-DEFAULT_EN_VOICE = "en/joe"
-DEFAULT_SPEED    = 1.0
+
+# Server-side defaults, set via environment variables (see docker-compose.yml).
+# Used whenever the client doesn't send its own value - which is always the
+# case for the Android app, because Home Assistant doesn't forward them.
+DEFAULT_HE_VOICE = os.environ.get("HE_VOICE", "he/shaul")
+DEFAULT_EN_VOICE = os.environ.get("EN_VOICE", "en/joe")
+DEFAULT_HE_SPEED = float(os.environ.get("HE_LENGTH_SCALE", "1.0"))  # lower = faster
+DEFAULT_EN_SPEED = float(os.environ.get("EN_LENGTH_SCALE", "1.0"))  # lower = faster
+OUTPUT_RATE      = int(os.environ.get("OUTPUT_RATE", "22050"))      # Hz of the final audio
+
+
+def resample(samples, src_rate, dst_rate):
+    """Linear-interpolation resample, so voices with different sample rates can be mixed."""
+    samples = np.asarray(samples, dtype=np.float32)
+    if src_rate == dst_rate or samples.size < 2:
+        return samples
+    n = int(round(samples.size * dst_rate / src_rate))
+    return np.interp(
+        np.linspace(0, samples.size - 1, n), np.arange(samples.size), samples
+    ).astype(np.float32)
 
 
 def split_segments(text):
@@ -158,8 +176,8 @@ class HebrewTTSHandler(AsyncEventHandler):
             raw_data = event.data or {}
             he_voice = raw_data.get("he_voice", "")
             en_voice = raw_data.get("en_voice", "")
-            he_speed = float(raw_data.get("he_speed", DEFAULT_SPEED))
-            en_speed = float(raw_data.get("en_speed", DEFAULT_SPEED))
+            he_speed = float(raw_data.get("he_speed", DEFAULT_HE_SPEED))
+            en_speed = float(raw_data.get("en_speed", DEFAULT_EN_SPEED))
 
             _LOGGER.info(
                 f"Text: '{text[:60]}' | "
@@ -169,7 +187,7 @@ class HebrewTTSHandler(AsyncEventHandler):
 
             segments    = split_segments(text)
             all_samples = []
-            final_rate  = 22050
+            final_rate  = OUTPUT_RATE
 
             for seg_text, lang in segments:
                 req_voice = he_voice if lang == "he" else en_voice
@@ -191,8 +209,7 @@ class HebrewTTSHandler(AsyncEventHandler):
                 else:
                     samples, rate = piper.create(seg_text, length_scale=speed)
 
-                all_samples.append(np.array(samples))
-                final_rate = rate
+                all_samples.append(resample(samples, rate, OUTPUT_RATE))
 
             if all_samples:
                 combined = np.concatenate(all_samples)
