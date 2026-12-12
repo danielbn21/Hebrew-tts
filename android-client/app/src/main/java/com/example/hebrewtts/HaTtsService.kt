@@ -79,6 +79,12 @@ class HaTtsService : TextToSpeechService() {
         val client = HaClient(cfg)
         var rate = 0
 
+        // In-app setting multiplied by Android's own speed/pitch (100 = normal).
+        val sysRate = if (request.speechRate > 0) request.speechRate / 100f else 1f
+        val sysPitch = if (request.pitch > 0) request.pitch / 100f else 1f
+        val speed = (cfg.rate * sysRate).coerceIn(0.5f, 3.0f)
+        val pitchFactor = (cfg.pitch * sysPitch).coerceIn(0.5f, 2.0f)
+
         try {
             for (chunk in chunks) {
                 if (stopped) return
@@ -93,11 +99,12 @@ class HaTtsService : TextToSpeechService() {
                         callback.start(rate, AudioFormat.ENCODING_PCM_16BIT, 1)
                     }
 
+                    val audio = AudioEffects.process(pcm.data, pcm.sampleRate, speed, pitchFactor)
                     val max = callback.maxBufferSize
                     var off = 0
-                    while (off < pcm.data.size && !stopped) {
-                        val n = minOf(max, pcm.data.size - off)
-                        if (callback.audioAvailable(pcm.data, off, n) != TextToSpeech.SUCCESS) return
+                    while (off < audio.size && !stopped) {
+                        val n = minOf(max, audio.size - off)
+                        if (callback.audioAvailable(audio, off, n) != TextToSpeech.SUCCESS) return
                         off += n
                     }
                 } finally {

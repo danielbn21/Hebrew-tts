@@ -37,7 +37,12 @@ because GitHub only reads workflows from there.
 The APK contains no secrets. Your Home Assistant address and token are typed into the
 app on the phone.
 
-If the build fails, open the failed run, copy the red error lines from the log and
+If the log shows `Received status code 429` or `403` from `repo.maven.apache.org`, Maven Central
+is rate-limiting GitHub's build machines. The project already tries Google's Maven Central
+mirror first and the workflow retries 3 times; if it still fails, use **Re-run all jobs**
+later (it can take an hour or more to clear).
+
+If the build fails for another reason, open the failed run, copy the red error lines from the log and
 send them over so the code can be fixed.
 
 ### Alternative: build locally with Android Studio
@@ -69,8 +74,10 @@ if it is not the default yet.
 
 ## Limitations
 
-- **Speed is set on the server.** Android's speed slider is ignored, because Home Assistant
-  does not pass speed through to the Wyoming server.
+- **Speed and pitch are applied on the phone**, not by the voice model, because Home Assistant
+  rejects options its TTS entity doesn't declare, so a speed value can't reach the server.
+  The app uses its own Speed/Pitch sliders multiplied by Android's speech-rate and pitch
+  settings. Values far from 1.0 (roughly below 0.7 or above 1.6) can sound slightly processed.
 - **Needs a connection** to Home Assistant. There is no offline fallback.
 - **Small gaps or clicks** between chunks are possible because each chunk is a separate MP3.
 - **Cleartext HTTP is allowed** so plain `http://` Home Assistant addresses work. Use
