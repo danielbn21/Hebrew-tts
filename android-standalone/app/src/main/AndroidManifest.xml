@@ -7,7 +7,7 @@
     <application
         android:allowBackup="false"
         android:label="Hebrew TTS (on device)"
-        android:largeHeap="true"
+        android:largeHeap="true">
 
         <service
             android:name=".service.LocalTtsService"
