@@ -1,45 +1,48 @@
 package com.example.hebrewttslocal.nlp
 
-import org.json.JSONArray
-import org.json.JSONObject
+import java.text.Normalizer
+import java.util.Locale
 
 /**
- * Minimal reader for the Hugging Face `tokenizer.json` of dicta-il/dictabert-large-char-menaked,
- * the tokenizer the Phonikud model was trained with (a character-level BERT WordPiece vocab).
+ * Re-implementation of the Hugging Face tokenizer used by dicta-il/dictabert-large-char-menaked
+ * (the model behind Phonikud). It is a *character-level* tokenizer:
  *
- * Only what Phonikud needs is implemented: BERT-style pre-tokenization (whitespace and
- * punctuation split), greedy longest-match WordPiece, optional lowercasing, [CLS]/[SEP].
- * Each token carries its character offsets in the original text, exactly like
- * `Tokenizer.encode(...).offsets` in the Python code.
+ *  - normalizer:     NFKC -> Lowercase -> StripAccents -> (anything outside the supported
+ *                    alphabet becomes one [UNK])
+ *  - pre-tokenizer:  Split on regex `(\[UNK\]|[\s\S])` -> EVERY character (spaces and
+ *                    punctuation included) is its own token
+ *  - model:          WordPiece whose vocabulary holds single characters only. There are NO
+ *                    "##" continuation pieces, so a word is never looked up as one unit.
+ *
+ * The previous version of this class used BERT-style word splitting and looked up "##x" for the
+ * 2nd..nth letter of every word. Those tokens do not exist, so every Hebrew word with two or more
+ * letters became a single [UNK] and received no nikud at all - the phonemizer then got bare
+ * consonants and the voice produced gibberish.
+ *
+ * Each [Token] carries the offsets (UTF-16 indices) of the original character it came from, like
+ * `Tokenizer.encode(...).offsets` in the Python code. [CLS] and [SEP] have offsets (0, 0).
+ *
+ * Pure JVM (no Android classes) so it can be tested on a desktop JVM. JSON parsing lives in
+ * [loadCharTokenizer].
  */
-class CharTokenizer(tokenizerJson: String) {
+class CharTokenizer(
+    private val vocab: Map<String, Int>,
+    /** The tokenizer.json "normalizer" object as text; only used to see which steps are enabled. */
+    normalizerSpec: String = "",
+    unkToken: String = "[UNK]",
+) {
     class Token(val id: Int, val start: Int, val end: Int)
 
-    private val vocab = HashMap<String, Int>()
-    private val wordPiece: Boolean
-    private val lowercase: Boolean
-    private val unkId: Int
-    private val clsId: Int
-    private val sepId: Int
+    private val unkId: Int = vocab[unkToken] ?: vocab["[UNK]"] ?: 0
+    private val clsId: Int = vocab["[CLS]"] ?: -1
+    private val sepId: Int = vocab["[SEP]"] ?: -1
 
-    init {
-        val root = JSONObject(tokenizerJson)
-        val model = root.getJSONObject("model")
-        wordPiece = model.optString("type") == "WordPiece"
-        when (val v = model.get("vocab")) {
-            is JSONObject -> v.keys().forEach { vocab[it] = v.getInt(it) }
-            is JSONArray -> for (i in 0 until v.length()) {
-                val e = v.get(i)
-                vocab[if (e is JSONArray) e.getString(0) else e.toString()] = i
-            }
-        }
-        val unk = model.optString("unk_token", "[UNK]")
-        unkId = vocab[unk] ?: vocab["[UNK]"] ?: 0
-        clsId = vocab["[CLS]"] ?: -1
-        sepId = vocab["[SEP]"] ?: -1
-        lowercase = root.optJSONObject("normalizer")?.toString()
-            ?.replace(" ", "")?.contains("\"lowercase\":true") ?: false
-    }
+    private val nfkc = "\"NFKC\"" in normalizerSpec
+    private val nfkd = "\"NFKD\"" in normalizerSpec
+    private val nfc = "\"NFC\"" in normalizerSpec
+    private val nfd = "\"NFD\"" in normalizerSpec
+    private val lowercase = "\"Lowercase\"" in normalizerSpec || "\"lowercase\":true" in normalizerSpec
+    private val stripAccents = "\"StripAccents\"" in normalizerSpec || "\"strip_accents\":true" in normalizerSpec
 
     fun padId(): Int = vocab["[PAD]"] ?: 0
 
@@ -47,62 +50,55 @@ class CharTokenizer(tokenizerJson: String) {
         val out = ArrayList<Token>(text.length + 2)
         if (clsId >= 0) out.add(Token(clsId, 0, 0))
 
+        // Characters the vocabulary does not know are merged into ONE [UNK] per run, which is what
+        // the "replace unsupported characters with [UNK]" normalizer step does upstream.
+        var unkStart = -1
+        var unkEnd = -1
+        fun flushUnk() {
+            if (unkStart >= 0) out.add(Token(unkId, unkStart, unkEnd))
+            unkStart = -1; unkEnd = -1
+        }
+
         var i = 0
         while (i < text.length) {
-            val c = text[i]
-            when {
-                c.isWhitespace() -> i++
-                isPunct(c) || !wordPiece -> { out.add(single(text, i)); i++ }
-                else -> {
-                    var j = i
-                    while (j < text.length && !text[j].isWhitespace() && !isPunct(text[j])) j++
-                    wordTokens(text, i, j, out)
-                    i = j
+            val n = Character.charCount(text.codePointAt(i))
+            val norm = normalize(text.substring(i, i + n))
+            // A character that normalizes to nothing (e.g. a stray accent) produces no token.
+            if (norm.isNotEmpty()) {
+                var k = 0
+                while (k < norm.length) {
+                    val m = Character.charCount(norm.codePointAt(k))
+                    val piece = norm.substring(k, k + m)
+                    val id = vocab[piece] ?: vocab["##$piece"]
+                    if (id != null) {
+                        flushUnk()
+                        out.add(Token(id, i, i + n))
+                    } else {
+                        if (unkStart < 0) unkStart = i
+                        unkEnd = i + n
+                    }
+                    k += m
                 }
             }
+            i += n
         }
+        flushUnk()
+
         if (sepId >= 0) out.add(Token(sepId, 0, 0))
         return out
     }
 
-    private fun lookup(piece: String): Int? =
-        vocab[if (lowercase) piece.lowercase() else piece]
-
-    private fun single(text: String, i: Int): Token {
-        val ch = text[i].toString()
-        val id = lookup(ch) ?: lookup("##$ch") ?: unkId
-        return Token(id, i, i + 1)
-    }
-
-    private fun wordTokens(text: String, start: Int, end: Int, out: MutableList<Token>) {
-        val len = end - start
-        if (len > 100) { out.add(Token(unkId, start, end)); return }
-        val pieces = ArrayList<Token>()
-        var pos = 0
-        while (pos < len) {
-            var e = len
-            var found: Int? = null
-            while (e > pos) {
-                val sub = text.substring(start + pos, start + e)
-                val id = lookup(if (pos > 0) "##$sub" else sub)
-                if (id != null) { found = id; break }
-                e--
-            }
-            if (found == null) { out.add(Token(unkId, start, end)); return }   // whole word -> [UNK]
-            pieces.add(Token(found, start + pos, start + e))
-            pos = e
+    private fun normalize(s: String): String {
+        var t = s
+        t = when {
+            nfkc -> Normalizer.normalize(t, Normalizer.Form.NFKC)
+            nfkd -> Normalizer.normalize(t, Normalizer.Form.NFKD)
+            nfc -> Normalizer.normalize(t, Normalizer.Form.NFC)
+            nfd -> Normalizer.normalize(t, Normalizer.Form.NFD)
+            else -> t
         }
-        out.addAll(pieces)
-    }
-
-    private fun isPunct(c: Char): Boolean {
-        val cp = c.code
-        if ((cp in 33..47) || (cp in 58..64) || (cp in 91..96) || (cp in 123..126)) return true
-        return when (Character.getType(c).toByte()) {
-            Character.CONNECTOR_PUNCTUATION, Character.DASH_PUNCTUATION, Character.START_PUNCTUATION,
-            Character.END_PUNCTUATION, Character.INITIAL_QUOTE_PUNCTUATION,
-            Character.FINAL_QUOTE_PUNCTUATION, Character.OTHER_PUNCTUATION -> true
-            else -> false
-        }
+        if (lowercase) t = t.lowercase(Locale.ROOT)
+        if (stripAccents) t = t.filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+        return t
     }
 }

@@ -2,6 +2,7 @@ package com.example.hebrewttslocal.tts
 
 import ai.onnxruntime.OrtEnvironment
 import android.content.Context
+import android.util.Log
 import com.example.hebrewttslocal.ModelStore
 import com.example.hebrewttslocal.Settings
 import com.example.hebrewttslocal.core.HebrewPhonemizer
@@ -55,6 +56,10 @@ class LocalEngine(context: Context) : Closeable {
                 val nikud = loadPhonikud().addDiacritics(seg.text)
                 sb.append("[he] ").append(seg.text).append('\n')
                 sb.append("  nikud:    ").append(nikud).append('\n')
+                if (nikudMissing(seg.text, nikud)) {
+                    sb.append("  WARNING:  no nikud was added - Hebrew will sound like gibberish.\n")
+                    sb.append("            (check that the Phonikud model and tokenizer downloaded completely)\n")
+                }
                 sb.append("  phonemes: ").append(HebrewPhonemizer.phonemize(nikud)).append("\n\n")
             } else {
                 Espeak.init(ctx)
@@ -67,6 +72,10 @@ class LocalEngine(context: Context) : Closeable {
 
     private fun hebrew(text: String, s: Settings): FloatArray? {
         val nikud = loadPhonikud().addDiacritics(text)
+        if (nikudMissing(text, nikud)) {
+            // Without nikud the phonemizer only sees bare consonants and the voice sounds like gibberish.
+            Log.w(TAG, "Phonikud added no nikud to: $text")
+        }
         val phonemes = HebrewPhonemizer.phonemize(nikud)
         if (phonemes.isBlank()) return null
         val voice = heVoice ?: PiperVoice(ModelStore.heModel(ctx), ModelStore.heConfig(ctx), env, threads).also { heVoice = it }
@@ -101,5 +110,13 @@ class LocalEngine(context: Context) : Closeable {
 
     companion object {
         const val OUTPUT_RATE = 22050
+        private const val TAG = "HebrewTtsLocal"
+
+        private val HE_LETTER = Regex("[\\u05d0-\\u05ea]")
+        private val HE_VOWEL = Regex("[\\u05b0-\\u05bb\\u05c7]")
+
+        /** True when [text] has several Hebrew letters but the diacritized [nikud] has no vowel marks. */
+        fun nikudMissing(text: String, nikud: String): Boolean =
+            HE_LETTER.findAll(text).count() >= 2 && !HE_VOWEL.containsMatchIn(nikud)
     }
 }

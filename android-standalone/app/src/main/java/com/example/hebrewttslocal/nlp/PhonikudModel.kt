@@ -18,7 +18,7 @@ class PhonikudModel(
     threads: Int,
 ) : Closeable {
 
-    private val tokenizer = CharTokenizer(tokenizerJson)
+    private val tokenizer = loadCharTokenizer(tokenizerJson)
     private val session: OrtSession
     private val inputNames: Set<String>
 

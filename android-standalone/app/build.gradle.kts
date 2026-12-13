@@ -27,6 +27,17 @@ android {
         }
     }
 
+    // A fixed signing key, committed to the repo, so every CI build is signed the same way and
+    // a new APK can be installed over the old one (keeping the downloaded models).
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release { isMinifyEnabled = false }
     }
