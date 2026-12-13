@@ -59,15 +59,66 @@ object ModelStore {
     }
 
     fun isCurrent(s: Settings, hebrew: Boolean, modelUrl: String) =
-        cleanUrl(modelUrl) == if (hebrew) heUrl(s) else enUrl(s)
+        stem(modelUrl) == if (hebrew) heName(s) else enName(s)
 
     /** "en_US-joe-medium" -> "Joe · en_US · medium". */
-    fun enLabel(s: Settings): String {
-        val p = enName(s).split('-')
-        return if (p.size == 3) "${p[1].replaceFirstChar { it.uppercase() }} · ${p[0]} · ${p[2]}" else enName(s)
+    private fun enLabelOf(name: String): String {
+        val p = name.split('-')
+        return if (p.size == 3) "${p[1].replaceFirstChar { it.uppercase() }} · ${p[0]} · ${p[2]}" else name
     }
 
-    fun heLabel(s: Settings) = heName(s).replaceFirstChar { it.uppercase() }
+    private fun heLabelOf(name: String) = name.replaceFirstChar { it.uppercase() }
+
+    fun enLabel(s: Settings) = enLabelOf(enName(s))
+    fun heLabel(s: Settings) = heLabelOf(heName(s))
+
+    // ------------------------------------------------------------------ installed voices
+
+    /** A voice whose model and config are both on the phone. */
+    class InstalledVoice(
+        val hebrew: Boolean,
+        val name: String,
+        val label: String,
+        val sizeBytes: Long,
+        /** True for the voice that is selected right now. */
+        val current: Boolean,
+    )
+
+    fun installedVoices(ctx: Context, s: Settings): List<InstalledVoice> {
+        fun scan(hebrew: Boolean): List<InstalledVoice> {
+            val d = File(dir(ctx), if (hebrew) "he" else "en")
+            val currentName = if (hebrew) heName(s) else enName(s)
+            val files = d.listFiles() ?: return emptyList()
+            return files
+                .filter { it.isFile && it.name.endsWith(".onnx") && it.length() > 0 }
+                .filter { m -> File(d, m.name + ".json").let { it.exists() && it.length() > 0 } }
+                .map { m ->
+                    val n = m.name.removeSuffix(".onnx")
+                    InstalledVoice(hebrew, n, if (hebrew) heLabelOf(n) else enLabelOf(n), m.length(), n == currentName)
+                }
+                .sortedBy { it.label.lowercase() }
+        }
+        return scan(true) + scan(false)
+    }
+
+    /** Makes an installed voice the active one for its language. */
+    fun selectInstalled(s: Settings, v: InstalledVoice) {
+        val isDefault = v.name == stem(if (v.hebrew) DEFAULT_HE_URL else DEFAULT_EN_URL)
+        val url = if (isDefault) "" else "$LOCAL_PREFIX${v.name}.onnx"
+        if (v.hebrew) { s.heVoiceUrl = url; s.heConfigUrl = "" } else { s.enVoiceUrl = url; s.enConfigUrl = "" }
+    }
+
+    /** Deletes a voice from the phone. Returns an error message, or null on success. */
+    fun deleteVoice(ctx: Context, v: InstalledVoice): String? {
+        if (v.current) return "That voice is in use - choose another one first"
+        val d = File(dir(ctx), if (v.hebrew) "he" else "en")
+        var ok = true
+        for (n in listOf("${v.name}.onnx", "${v.name}.onnx.json", "${v.name}.onnx.part", "${v.name}.onnx.json.part")) {
+            val f = File(d, n)
+            if (f.exists() && !f.delete()) ok = false
+        }
+        return if (ok) null else "Could not delete all files of ${v.label}"
+    }
 
     // ------------------------------------------------------------------ what to download
 

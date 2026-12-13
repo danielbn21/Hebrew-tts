@@ -50,6 +50,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var groups by mutableStateOf<List<GroupState>>(emptyList()); private set
     var missingMb by mutableStateOf(0); private set
+    var installed by mutableStateOf<List<ModelStore.InstalledVoice>>(emptyList()); private set
     val allReady: Boolean get() = groups.isNotEmpty() && groups.all { it.ready }
 
     var downloading by mutableStateOf(false); private set
@@ -75,6 +76,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             group(ModelStore.Group.ENGLISH, "English voice", ModelStore.enLabel(settings), Lang.ENGLISH),
         )
         missingMb = items.filter { !it.present }.sumOf { it.approxMb }
+        installed = ModelStore.installedVoices(ctx, settings)
+    }
+
+    /** Switches to a voice that is already on the phone. */
+    fun useInstalled(v: ModelStore.InstalledVoice) {
+        if (v.current) return
+        ModelStore.selectInstalled(settings, v)
+        refresh()
+        message = "Using ${v.label}"
+    }
+
+    fun deleteVoice(v: ModelStore.InstalledVoice) {
+        val err = ModelStore.deleteVoice(ctx, v)
+        refresh()
+        message = err ?: "Removed ${v.label}"
     }
 
     fun startDownload() {
