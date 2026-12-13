@@ -8,6 +8,7 @@ It is made of three parts that work together:
 |---|---|---|
 | 🐳 **Server** | A Docker container running a [Wyoming](https://github.com/rhasspy/wyoming) TTS server on port `10200` | [Hebrew-tts-docker/](Hebrew-tts-docker/README.md) |
 | 📱 **Android client** | A real Android system TTS engine (works with Select to Speak, TalkBack, Chrome "read aloud") that talks to the server through Home Assistant | [android-client/](android-client/README.md) |
+| 📱 **Android Standalone** | A Natave Android system TTS engine (works with Select to Speak, TalkBack, Chrome "read aloud") | [android-standalone/](android-standalone/README.md) |
 | 🖥️ **Windows client** | A system-tray app: select text, press a hotkey, hear it read aloud | [windows-client/](windows-client/README.md) |
 
 ## Features
