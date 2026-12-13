@@ -11,6 +11,11 @@ class Settings(context: Context) {
         get() = p.getFloat("he_length", 1.0f)
         set(v) = p.edit().putFloat("he_length", v).apply()
 
+    /** Longest silence kept in Hebrew speech, in seconds (periods, commas, paragraph ends). 1.5 = off. */
+    var hePauseMax: Float
+        get() = p.getFloat("he_pause_max", 0.35f)
+        set(v) = p.edit().putFloat("he_pause_max", v).apply()
+
     var enLengthScale: Float
         get() = p.getFloat("en_length", 1.0f)
         set(v) = p.edit().putFloat("en_length", v).apply()

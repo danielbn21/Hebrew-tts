@@ -94,8 +94,12 @@ class LocalTtsService : TextToSpeechService() {
             callback.start(LocalEngine.OUTPUT_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
             for (chunk in Chunker.split(text)) {
                 if (stopped) return
+                val t0 = System.currentTimeMillis()
                 val raw = engine().synthesizeChunk(chunk, settings)
                 if (raw.isEmpty()) continue
+                // If "took" is longer than "audio", playback has to wait for synthesis between chunks.
+                Log.i(TAG, "chunk ${chunk.length} chars: took ${System.currentTimeMillis() - t0} ms, " +
+                    "audio ${raw.size / 2 * 1000L / LocalEngine.OUTPUT_RATE} ms")
                 val audio = AudioEffects.process(raw, LocalEngine.OUTPUT_RATE, speed, pitch)
                 val max = callback.maxBufferSize
                 var off = 0

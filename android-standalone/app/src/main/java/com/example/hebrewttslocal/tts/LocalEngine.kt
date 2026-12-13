@@ -79,7 +79,8 @@ class LocalEngine(context: Context) : Closeable {
         val phonemes = HebrewPhonemizer.phonemize(nikud)
         if (phonemes.isBlank()) return null
         val voice = heVoice ?: PiperVoice(ModelStore.heModel(ctx), ModelStore.heConfig(ctx), env, threads).also { heVoice = it }
-        return resample(voice.synthesize(phonemes, s.heLengthScale), voice.sampleRate, OUTPUT_RATE)
+        val audio = resample(voice.synthesize(phonemes, s.heLengthScale), voice.sampleRate, OUTPUT_RATE)
+        return Pauses.compress(audio, OUTPUT_RATE, s.hePauseMax)
     }
 
     private fun english(text: String, s: Settings): FloatArray? {
