@@ -75,6 +75,7 @@ class MainActivity : Activity() {
         // ---- tuning
         root.addView(section("2. Voice settings"))
         root.addView(slider("Hebrew speed (Piper length_scale, lower = faster)", settings.heLengthScale, 0.5f, 2.0f) { settings.heLengthScale = it })
+        root.addView(slider("Hebrew max pause in seconds (periods, commas, paragraphs; 1.50 = off)", settings.hePauseMax, 0.15f, 1.5f) { settings.hePauseMax = it })
         root.addView(slider("English speed (length_scale, lower = faster)", settings.enLengthScale, 0.5f, 2.0f) { settings.enLengthScale = it })
         root.addView(slider("Extra speed multiplier (applied after synthesis)", settings.rate, 0.5f, 2.0f) { settings.rate = it })
         root.addView(slider("Pitch", settings.pitch, 0.5f, 1.5f) { settings.pitch = it })
