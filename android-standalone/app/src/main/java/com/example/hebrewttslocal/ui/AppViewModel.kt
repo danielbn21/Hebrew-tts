@@ -14,6 +14,7 @@ import com.example.hebrewttslocal.ModelStore
 import com.example.hebrewttslocal.Settings
 import com.example.hebrewttslocal.VoiceCatalog
 import com.example.hebrewttslocal.VoiceOption
+import com.example.hebrewttslocal.tts.Diagnostics
 import com.example.hebrewttslocal.tts.LocalEngine
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -51,6 +52,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var groups by mutableStateOf<List<GroupState>>(emptyList()); private set
     var missingMb by mutableStateOf(0); private set
     var installed by mutableStateOf<List<ModelStore.InstalledVoice>>(emptyList()); private set
+    var perf by mutableStateOf<String?>(null); private set
     val allReady: Boolean get() = groups.isNotEmpty() && groups.all { it.ready }
 
     var downloading by mutableStateOf(false); private set
@@ -77,6 +79,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         missingMb = items.filter { !it.present }.sumOf { it.approxMb }
         installed = ModelStore.installedVoices(ctx, settings)
+        perf = Diagnostics.summary
     }
 
     /** Switches to a voice that is already on the phone. */

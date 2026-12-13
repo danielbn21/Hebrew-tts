@@ -13,6 +13,7 @@ import com.example.hebrewttslocal.ModelStore
 import com.example.hebrewttslocal.Settings
 import com.example.hebrewttslocal.core.Chunker
 import com.example.hebrewttslocal.tts.AudioEffects
+import com.example.hebrewttslocal.tts.Diagnostics
 import com.example.hebrewttslocal.tts.LocalEngine
 import java.util.Locale
 
@@ -90,17 +91,35 @@ class LocalTtsService : TextToSpeechService() {
         val speed = (settings.rate * sysRate).coerceIn(0.5f, 3.0f)
         val pitch = (settings.pitch * sysPitch).coerceIn(0.5f, 2.0f)
 
+        // Chunks, each flagged when it is the last one of a paragraph that is followed by another one,
+        // so the paragraph pause is only added between paragraphs (never after the last one).
+        val jobs = ArrayList<Pair<String, Boolean>>()
+        val paragraphs = PARAGRAPH.split(text.trim()).filter { it.isNotBlank() }
+        for ((pi, para) in paragraphs.withIndex()) {
+            val chunks = Chunker.split(para)
+            for ((ci, chunk) in chunks.withIndex()) jobs.add(chunk to (ci == chunks.lastIndex && pi < paragraphs.lastIndex))
+        }
+
         try {
             callback.start(LocalEngine.OUTPUT_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
-            for (chunk in Chunker.split(text)) {
+            val started = System.currentTimeMillis()
+            var firstMs = -1L
+            var synthMs = 0L
+            var audioMs = 0L
+            var made = 0
+            for ((chunk, paragraphEnd) in jobs) {
                 if (stopped) return
                 val t0 = System.currentTimeMillis()
-                val raw = engine().synthesizeChunk(chunk, settings)
+                val raw = engine().synthesizeChunk(chunk, settings, paragraphEnd)
+                val took = System.currentTimeMillis() - t0
                 if (raw.isEmpty()) continue
-                // If "took" is longer than "audio", playback has to wait for synthesis between chunks.
-                Log.i(TAG, "chunk ${chunk.length} chars: took ${System.currentTimeMillis() - t0} ms, " +
-                    "audio ${raw.size / 2 * 1000L / LocalEngine.OUTPUT_RATE} ms")
+                if (firstMs < 0) firstMs = System.currentTimeMillis() - started
                 val audio = AudioEffects.process(raw, LocalEngine.OUTPUT_RATE, speed, pitch)
+                synthMs += took
+                audioMs += audio.size / 2 * 1000L / LocalEngine.OUTPUT_RATE
+                made++
+                // If "took" is longer than "audio", playback has to wait for synthesis between chunks.
+                Log.i(TAG, "chunk ${chunk.length} chars: took $took ms, audio ${audio.size / 2 * 1000L / LocalEngine.OUTPUT_RATE} ms")
                 val max = callback.maxBufferSize
                 var off = 0
                 while (off < audio.size && !stopped) {
@@ -109,6 +128,7 @@ class LocalTtsService : TextToSpeechService() {
                     off += n
                 }
             }
+            Diagnostics.record(made, firstMs.coerceAtLeast(0), synthMs, audioMs)
             callback.done()
         } catch (e: Throwable) {
             Log.e(TAG, "Synthesis failed", e)
@@ -121,6 +141,7 @@ class LocalTtsService : TextToSpeechService() {
 
     companion object {
         private const val TAG = "HebrewTtsLocal"
+        private val PARAGRAPH = Regex("\\n\\s*\\n")
         private const val IDLE_RELEASE_MS = 120_000L
     }
 }

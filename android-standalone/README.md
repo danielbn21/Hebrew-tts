@@ -30,6 +30,14 @@ red dot, while anything is missing.
 2. **Speak** > **Show phonemes** to check the pipeline, then **Speak**.
 3. **Setup** > **Open Android TTS settings** > preferred engine > **Hebrew TTS (on device)**.
 
+### Pauses
+
+**Voice** > **Pauses** sets the silence after a sentence (. ! ?), after a comma (, ; :) and between
+paragraphs, for both languages. The voices add their own silence at the start and end of every piece
+of audio, so the app cuts speech at punctuation, trims that silence away and inserts exactly the
+pause you choose. **Voice** > **Speed check** shows whether the phone makes speech faster than it
+plays; if not (more than 1x real time), gaps between sentences are caused by slow synthesis, not by pauses.
+
 ### Changing a voice
 
 **Setup** > **Change** next to the English or Hebrew voice opens a sheet with three ways to pick one:

@@ -29,23 +29,19 @@ class LocalEngine(context: Context) : Closeable {
     private var enVoice: PiperVoice? = null
     private var enVoiceFile: String? = null
 
-    /** Raw PCM for one chunk of text (mono, 16-bit little-endian, [OUTPUT_RATE] Hz). */
+    /**
+     * Raw PCM for one chunk of text (mono, 16-bit little-endian, [OUTPUT_RATE] Hz).
+     * Speech is cut at punctuation; each piece is trimmed to its sound and followed by exactly the
+     * pause the user configured. [paragraphEnd] makes the silence at the end as long as a paragraph pause.
+     */
     @Synchronized
-    fun synthesizeChunk(text: String, settings: Settings): ByteArray {
-        val parts = ArrayList<FloatArray>()
+    fun synthesizeChunk(text: String, settings: Settings, paragraphEnd: Boolean = false): ByteArray {
+        val out = AudioBuilder(OUTPUT_RATE)
         for (seg in splitSegments(text)) {
-            val samples = if (seg.lang == "he") hebrew(seg.text, settings) else english(seg.text, settings)
-            if (samples != null) parts.add(samples)
+            if (seg.lang == "he") hebrew(seg.text, settings, out) else english(seg.text, settings, out)
         }
-        val total = parts.sumOf { it.size }
-        val pcm = ByteArray(total * 2)
-        var o = 0
-        for (p in parts) for (f in p) {
-            val s = (f * 32767f).toInt().coerceIn(-32768, 32767)
-            pcm[o++] = (s and 0xff).toByte()
-            pcm[o++] = ((s shr 8) and 0xff).toByte()
-        }
-        return pcm
+        if (paragraphEnd) out.padTrailingTo(settings.pauseParagraph)
+        return out.toPcm()
     }
 
     /** Human readable trace of what each segment turns into (for checking against the server). */
@@ -71,31 +67,47 @@ class LocalEngine(context: Context) : Closeable {
         return sb.toString().trim()
     }
 
-    private fun hebrew(text: String, s: Settings): FloatArray? {
+    private fun hebrew(text: String, s: Settings, out: AudioBuilder) {
         val nikud = loadPhonikud().addDiacritics(text)
         if (nikudMissing(text, nikud)) {
             // Without nikud the phonemizer only sees bare consonants and the voice sounds like gibberish.
             Log.w(TAG, "Phonikud added no nikud to: $text")
         }
         val phonemes = HebrewPhonemizer.phonemize(nikud)
-        if (phonemes.isBlank()) return null
+        if (phonemes.isBlank()) return
         val model = ModelStore.heModel(ctx, s)
         if (heVoiceFile != model.path) { heVoice?.close(); heVoice = null }       // the voice was changed
         val voice = heVoice ?: PiperVoice(model, ModelStore.heConfig(ctx, s), env, threads)
             .also { heVoice = it; heVoiceFile = model.path }
-        val audio = resample(voice.synthesize(phonemes, s.heLengthScale), voice.sampleRate, OUTPUT_RATE)
-        return Pauses.compress(audio, OUTPUT_RATE, s.hePauseMax)
+        // Hebrew phonemes keep their punctuation, so they can be cut right there.
+        for (piece in Pieces.splitPhonemes(phonemes)) say(voice, piece.text, piece.kind, s.heLengthScale, s, out)
     }
 
-    private fun english(text: String, s: Settings): FloatArray? {
+    private fun english(text: String, s: Settings, out: AudioBuilder) {
         Espeak.init(ctx)
-        val phonemes = Espeak.phonemize(text, s.enKeepStress)
-        if (phonemes.isBlank()) return null
         val model = ModelStore.enModel(ctx, s)
         if (enVoiceFile != model.path) { enVoice?.close(); enVoice = null }
         val voice = enVoice ?: PiperVoice(model, ModelStore.enConfig(ctx, s), env, threads)
             .also { enVoice = it; enVoiceFile = model.path }
-        return resample(voice.synthesize(phonemes, s.enLengthScale), voice.sampleRate, OUTPUT_RATE)
+        // eSpeak drops punctuation, so English is cut in the text, then each piece is phonemized.
+        for (piece in Pieces.splitText(text)) {
+            say(voice, Espeak.phonemize(piece.text, s.enKeepStress), piece.kind, s.enLengthScale, s, out)
+        }
+    }
+
+    /** One piece: synthesize, trim the voice's own silence, then add the configured pause. */
+    private fun say(voice: PiperVoice, phonemes: String, kind: Int, lengthScale: Float, s: Settings, out: AudioBuilder) {
+        if (phonemes.any { it.isLetter() }) {
+            val audio = resample(voice.synthesize(phonemes, lengthScale), voice.sampleRate, OUTPUT_RATE)
+            out.addSpeech(Pauses.trim(audio, OUTPUT_RATE))
+        }
+        out.addSilence(
+            when (kind) {
+                Piece.SENTENCE -> s.pauseSentence
+                Piece.CLAUSE -> s.pauseComma
+                else -> 0f
+            }
+        )
     }
 
     private fun loadPhonikud(): PhonikudModel =

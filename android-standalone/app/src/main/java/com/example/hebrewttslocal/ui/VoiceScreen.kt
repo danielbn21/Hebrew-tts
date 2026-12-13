@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,18 +39,21 @@ fun VoiceScreen(vm: AppViewModel, onSetup: () -> Unit) {
         SectionHeader("Hebrew")
         // Piper's length_scale is "lower = faster"; the screen shows the more natural "speed" instead.
         SettingSlider("Speed", 1f / s.heLengthScale, 0.5f..2f, ::fmtX) { s.heLengthScale = 1f / it }
-        SettingSlider(
-            "Longest pause", s.hePauseMax, 0.15f..1.5f,
-            { if (it >= 1.5f) "off" else String.format(Locale.US, "%.2f s", it) },
-            hint = "Shortens silence after periods, commas and paragraphs",
-        ) { s.hePauseMax = it }
 
         SectionHeader("English")
         SettingSlider("Speed", 1f / s.enLengthScale, 0.5f..2f, ::fmtX) { s.enLengthScale = 1f / it }
 
+        SectionHeader("Pauses (both languages)")
+        val secs: (Float) -> String = { String.format(Locale.US, "%.2f s", it) }
+        SettingSlider("After a sentence", s.pauseSentence, 0f..1.5f, secs, hint = "Added after . ! ?") { s.pauseSentence = it }
+        SettingSlider("After a comma", s.pauseComma, 0f..1f, secs, hint = "Added after , ; :") { s.pauseComma = it }
+        SettingSlider("Between paragraphs", s.pauseParagraph, 0f..2f, secs, hint = "Total silence at the end of a paragraph") { s.pauseParagraph = it }
+
         SectionHeader("Playback")
         SettingSlider("Extra speed", s.rate, 0.5f..2f, ::fmtX, hint = "Applied after synthesis, on top of Android's own rate") { s.rate = it }
         SettingSlider("Pitch", s.pitch, 0.5f..1.5f, { String.format(Locale.US, "%.2f", it) }) { s.pitch = it }
+
+        SpeedCheck(vm)
 
         var stress by remember { mutableStateOf(s.enKeepStress) }
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -56,6 +62,25 @@ fun VoiceScreen(vm: AppViewModel, onSetup: () -> Unit) {
                 Text("Experimental", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = stress, onCheckedChange = { stress = it; s.enKeepStress = it })
+        }
+    }
+}
+
+/** Shows whether the voices are made faster than they play; if not, gaps appear between sentences. */
+@Composable
+private fun SpeedCheck(vm: AppViewModel) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Speed check", style = MaterialTheme.typography.titleSmall)
+            Text(
+                vm.perf ?: "Speak something (Test voice), then press Update to see whether the phone makes speech faster than it plays.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { vm.refresh() }) { Text("Update") }
         }
     }
 }
