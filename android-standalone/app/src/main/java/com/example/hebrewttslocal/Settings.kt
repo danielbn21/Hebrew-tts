@@ -35,8 +35,21 @@ class Settings(context: Context) {
         get() = p.getBoolean("en_stress", false)
         set(v) = p.edit().putBoolean("en_stress", v).apply()
 
-    /** Optional: URL of any other Piper English voice (.onnx; the .onnx.json is fetched beside it). */
+    /** Piper voice model URL (.onnx) for English / Hebrew. Blank = the built-in default voice. */
     var enVoiceUrl: String
         get() = p.getString("en_url", "") ?: ""
         set(v) = p.edit().putString("en_url", v.trim()).apply()
+
+    /** Config URL for the English voice. Blank = the model URL + ".json". */
+    var enConfigUrl: String
+        get() = p.getString("en_config_url", "") ?: ""
+        set(v) = p.edit().putString("en_config_url", v.trim()).apply()
+
+    var heVoiceUrl: String
+        get() = p.getString("he_url", "") ?: ""
+        set(v) = p.edit().putString("he_url", v.trim()).apply()
+
+    var heConfigUrl: String
+        get() = p.getString("he_config_url", "") ?: ""
+        set(v) = p.edit().putString("he_config_url", v.trim()).apply()
 }

@@ -1,17 +1,28 @@
 package com.example.hebrewttslocal
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Where the models live, where they come from, and how to download them. */
+/** Where the models live, where they come from, and how to download or import them. */
 object ModelStore {
-    private const val HF = "https://huggingface.co"
+    const val HF = "https://huggingface.co"
     const val DEFAULT_EN_URL = "$HF/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx"
+    const val DEFAULT_HE_REPO = "thewh1teagle/phonikud-tts-checkpoints"
+    const val DEFAULT_HE_URL = "$HF/$DEFAULT_HE_REPO/resolve/main/shaul.onnx"
+    const val DEFAULT_HE_CONFIG_URL = "$HF/$DEFAULT_HE_REPO/resolve/main/model.config.json"
 
-    class Item(val label: String, val url: String, val file: File, val approxMb: Int) {
+    /** Marks a voice that was imported from a file on the phone (never downloaded). */
+    const val LOCAL_PREFIX = "local://"
+
+    enum class Group { PHONIKUD, HEBREW, ENGLISH }
+
+    class Item(val label: String, val url: String, val file: File, val approxMb: Int, val group: Group) {
         val present: Boolean get() = file.exists() && file.length() > 0
     }
 
@@ -19,38 +30,106 @@ object ModelStore {
 
     fun phonikudModel(ctx: Context) = File(dir(ctx), "phonikud-1.0.int8.onnx")
     fun tokenizerFile(ctx: Context) = File(dir(ctx), "tokenizer.json")
-    fun heModel(ctx: Context) = File(dir(ctx), "he/shaul.onnx")
-    fun heConfig(ctx: Context) = File(dir(ctx), "he/shaul.onnx.json")
 
-    private fun enUrl(s: Settings) = s.enVoiceUrl.ifBlank { DEFAULT_EN_URL }.substringBefore('?')
-    private fun enName(s: Settings) = enUrl(s).substringAfterLast('/').removeSuffix(".onnx")
+    // ------------------------------------------------------------------ voice naming
+
+    private fun cleanUrl(u: String) = u.substringBefore('?')
+    private fun stem(url: String) = cleanUrl(url).substringAfterLast('/').removeSuffix(".onnx")
+
+    /** The model URL currently selected for each language (blank setting = the built-in default). */
+    fun heUrl(s: Settings) = cleanUrl(s.heVoiceUrl.ifBlank { DEFAULT_HE_URL })
+    fun enUrl(s: Settings) = cleanUrl(s.enVoiceUrl.ifBlank { DEFAULT_EN_URL })
+
+    private fun heName(s: Settings) = stem(heUrl(s))
+    private fun enName(s: Settings) = stem(enUrl(s))
+
+    fun heModel(ctx: Context, s: Settings) = File(dir(ctx), "he/${heName(s)}.onnx")
+    fun heConfig(ctx: Context, s: Settings) = File(dir(ctx), "he/${heName(s)}.onnx.json")
     fun enModel(ctx: Context, s: Settings) = File(dir(ctx), "en/${enName(s)}.onnx")
     fun enConfig(ctx: Context, s: Settings) = File(dir(ctx), "en/${enName(s)}.onnx.json")
 
+    private fun heConfigUrl(s: Settings) =
+        s.heConfigUrl.ifBlank { if (s.heVoiceUrl.isBlank()) DEFAULT_HE_CONFIG_URL else heUrl(s) + ".json" }
+    private fun enConfigUrl(s: Settings) = s.enConfigUrl.ifBlank { enUrl(s) + ".json" }
+
+    /** Where a catalog voice would be stored, to tell whether it is already installed. */
+    fun isInstalled(ctx: Context, hebrew: Boolean, modelUrl: String): Boolean {
+        val f = File(dir(ctx), (if (hebrew) "he/" else "en/") + stem(modelUrl) + ".onnx")
+        return f.exists() && f.length() > 0
+    }
+
+    fun isCurrent(s: Settings, hebrew: Boolean, modelUrl: String) =
+        cleanUrl(modelUrl) == if (hebrew) heUrl(s) else enUrl(s)
+
+    /** "en_US-joe-medium" -> "Joe · en_US · medium". */
+    fun enLabel(s: Settings): String {
+        val p = enName(s).split('-')
+        return if (p.size == 3) "${p[1].replaceFirstChar { it.uppercase() }} · ${p[0]} · ${p[2]}" else enName(s)
+    }
+
+    fun heLabel(s: Settings) = heName(s).replaceFirstChar { it.uppercase() }
+
+    // ------------------------------------------------------------------ what to download
+
     fun items(ctx: Context, s: Settings): List<Item> = listOf(
         Item("Hebrew diacritics model (Phonikud, int8)",
-            "$HF/thewh1teagle/phonikud-onnx/resolve/main/phonikud-1.0.int8.onnx", phonikudModel(ctx), 300),
+            "$HF/thewh1teagle/phonikud-onnx/resolve/main/phonikud-1.0.int8.onnx", phonikudModel(ctx), 300, Group.PHONIKUD),
         Item("Phonikud tokenizer",
-            "$HF/dicta-il/dictabert-large-char-menaked/resolve/main/tokenizer.json", tokenizerFile(ctx), 1),
-        Item("Hebrew voice (Shaul)",
-            "$HF/thewh1teagle/phonikud-tts-checkpoints/resolve/main/shaul.onnx", heModel(ctx), 60),
-        Item("Hebrew voice config",
-            "$HF/thewh1teagle/phonikud-tts-checkpoints/resolve/main/model.config.json", heConfig(ctx), 1),
-        Item("English voice (${enName(s)})", enUrl(s), enModel(ctx, s), 60),
-        Item("English voice config", enUrl(s) + ".json", enConfig(ctx, s), 1),
+            "$HF/dicta-il/dictabert-large-char-menaked/resolve/main/tokenizer.json", tokenizerFile(ctx), 1, Group.PHONIKUD),
+        Item("Hebrew voice (${heLabel(s)})", heUrl(s), heModel(ctx, s), 60, Group.HEBREW),
+        Item("Hebrew voice config", heConfigUrl(s), heConfig(ctx, s), 1, Group.HEBREW),
+        Item("English voice (${enLabel(s)})", enUrl(s), enModel(ctx, s), 60, Group.ENGLISH),
+        Item("English voice config", enConfigUrl(s), enConfig(ctx, s), 1, Group.ENGLISH),
     )
 
     fun missing(ctx: Context, s: Settings) = items(ctx, s).filter { !it.present }
-    fun hebrewReady(ctx: Context) =
-        phonikudModel(ctx).exists() && tokenizerFile(ctx).exists() && heModel(ctx).exists() && heConfig(ctx).exists()
 
-    fun englishReady(ctx: Context, s: Settings) = enModel(ctx, s).exists() && enConfig(ctx, s).exists()
+    // ------------------------------------------------------------------ import from a file
+
+    fun displayName(ctx: Context, uri: Uri): String? =
+        try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (e: Exception) { null }
+
+    /**
+     * Copies a Piper voice (.onnx + its .json config) from the phone's storage into the app and
+     * selects it. Throws with a readable message when the files are not a Piper voice.
+     */
+    fun importFiles(ctx: Context, hebrew: Boolean, model: Uri, config: Uri, s: Settings): String {
+        val cr = ctx.contentResolver
+        val name = (displayName(ctx, model) ?: "custom").removeSuffix(".onnx")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "custom" }
+
+        val cfgText = cr.openInputStream(config)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?: error("Could not read the config file")
+        val cfg = try { JSONObject(cfgText) } catch (e: Exception) { error("The config file is not valid JSON") }
+        if (!cfg.has("phoneme_id_map")) error("That JSON is not a Piper voice config (no phoneme_id_map)")
+
+        val outDir = File(dir(ctx), if (hebrew) "he" else "en").also { it.mkdirs() }
+        val modelOut = File(outDir, "$name.onnx")
+        val part = File(outDir, "$name.onnx.part")
+        cr.openInputStream(model)?.use { input -> part.outputStream().use { input.copyTo(it) } }
+            ?: error("Could not read the model file")
+        if (part.length() < 1_000_000) { part.delete(); error("That file is too small to be a voice model") }
+        modelOut.delete()
+        if (!part.renameTo(modelOut)) error("Could not store the model file")
+        File(outDir, "$name.onnx.json").writeText(cfgText)
+
+        val url = "$LOCAL_PREFIX$name.onnx"
+        if (hebrew) { s.heVoiceUrl = url; s.heConfigUrl = "" } else { s.enVoiceUrl = url; s.enConfigUrl = "" }
+        return name
+    }
+
+    // ------------------------------------------------------------------ download
 
     /**
      * Downloads [item] (resuming a partial download if there is one). [onProgress] gets bytes
      * done / total (total is -1 when unknown). Throws on failure.
      */
     fun download(item: Item, onProgress: (Long, Long) -> Unit) {
+        if (item.url.startsWith(LOCAL_PREFIX)) error("The imported voice file is gone - choose the voice again")
         item.file.parentFile?.mkdirs()
         val part = File(item.file.path + ".part")
         var done = if (part.exists()) part.length() else 0L

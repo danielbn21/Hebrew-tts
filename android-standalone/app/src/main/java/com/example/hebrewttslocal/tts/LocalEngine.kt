@@ -25,6 +25,7 @@ class LocalEngine(context: Context) : Closeable {
 
     private var phonikud: PhonikudModel? = null
     private var heVoice: PiperVoice? = null
+    private var heVoiceFile: String? = null
     private var enVoice: PiperVoice? = null
     private var enVoiceFile: String? = null
 
@@ -78,7 +79,10 @@ class LocalEngine(context: Context) : Closeable {
         }
         val phonemes = HebrewPhonemizer.phonemize(nikud)
         if (phonemes.isBlank()) return null
-        val voice = heVoice ?: PiperVoice(ModelStore.heModel(ctx), ModelStore.heConfig(ctx), env, threads).also { heVoice = it }
+        val model = ModelStore.heModel(ctx, s)
+        if (heVoiceFile != model.path) { heVoice?.close(); heVoice = null }       // the voice was changed
+        val voice = heVoice ?: PiperVoice(model, ModelStore.heConfig(ctx, s), env, threads)
+            .also { heVoice = it; heVoiceFile = model.path }
         val audio = resample(voice.synthesize(phonemes, s.heLengthScale), voice.sampleRate, OUTPUT_RATE)
         return Pauses.compress(audio, OUTPUT_RATE, s.hePauseMax)
     }
@@ -103,7 +107,7 @@ class LocalEngine(context: Context) : Closeable {
     @Synchronized
     fun release() {
         phonikud?.close(); phonikud = null
-        heVoice?.close(); heVoice = null
+        heVoice?.close(); heVoice = null; heVoiceFile = null
         enVoice?.close(); enVoice = null; enVoiceFile = null
     }
 

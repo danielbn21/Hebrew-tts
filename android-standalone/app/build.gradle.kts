@@ -47,6 +47,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    // Jetpack Compose + Material 3 for the UI. 1.5.14 is the Compose compiler that matches Kotlin 1.9.24.
+    buildFeatures { compose = true }
+    composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+
     packaging {
         jniLibs { useLegacyPackaging = true }
     }
@@ -55,4 +59,10 @@ android {
 dependencies {
     // ONNX Runtime for Android: runs Phonikud and the Piper voices.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+
+    // UI: the Compose BOM keeps all androidx.compose artifacts on matching versions.
+    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.9.0")
 }

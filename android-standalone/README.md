@@ -20,11 +20,27 @@ phonemizer is compiled from source), then `gradle assembleDebug`.
 
 ## First run
 
-1. Open **Hebrew TTS (on device)** and press **Download missing models** (about 400 MB, one time).
+The app (Material 3, Jetpack Compose) has three tabs: **Speak**, **Voice** and **Setup**. It opens on
+Setup until all models are downloaded; the Speak and Voice tabs show a banner, and the Setup tab a
+red dot, while anything is missing.
+
+1. **Setup** > **Download all** (about 420 MB, one time).
    Sources: Hugging Face - `thewh1teagle/phonikud-onnx`, `thewh1teagle/phonikud-tts-checkpoints`,
    `rhasspy/piper-voices` (Joe) and `dicta-il/dictabert-large-char-menaked` (tokenizer only).
-2. Press **Show nikud + phonemes** to check the pipeline, then **Speak with this engine**.
-3. Android Settings > Text-to-speech > preferred engine > **Hebrew TTS (on device)**.
+2. **Speak** > **Show phonemes** to check the pipeline, then **Speak**.
+3. **Setup** > **Open Android TTS settings** > preferred engine > **Hebrew TTS (on device)**.
+
+### Changing a voice
+
+**Setup** > **Change** next to the English or Hebrew voice opens a sheet with three ways to pick one:
+
+* **Browse** - English: a live, searchable list from `rhasspy/piper-voices`. Hebrew: the `.onnx`
+  voices found in a Hugging Face repository (default `thewh1teagle/phonikud-tts-checkpoints`).
+* **URL** - a link to a Piper `.onnx` (the config defaults to the same link + `.json`).
+* **File** - pick the `.onnx` and its `.onnx.json` from the phone; they are copied into the app.
+
+Picking a voice that is not on the phone downloads it right away; previous voices stay on disk.
+A Hebrew voice must be trained on Phonikud phonemes, otherwise it will sound garbled.
 
 ## What was verified, and what was not
 
