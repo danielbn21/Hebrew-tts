@@ -5,29 +5,27 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Shortens long silences in synthesized speech.
+ * Pause control. The voices add their own silence at the start/end of every piece of audio (and
+ * around punctuation), which makes the reader seem to stop and restart. Instead of trying to
+ * shorten that silence, every piece is trimmed to just its speech and the app inserts exactly the
+ * pause length the user chose.
  *
- * The Hebrew Piper voice renders "." "," and paragraph ends as long, fully silent gaps (and chunks
- * also end/start with silence), which sounds like the reader stops and then starts over. This finds
- * stretches of near-silence and caps their length, without touching the speech itself.
- *
- * Pure JVM (no Android classes) so it can be unit-tested on a desktop.
+ * Pure JVM (no Android classes) so it can be tested on a desktop.
  */
 object Pauses {
-    /** [maxPauseSec] at or above this value means "off" (audio is returned unchanged). */
-    const val OFF_AT = 1.5f
-
     private const val FRAME_MS = 10
-    private const val LEAD_KEEP_SEC = 0.03f     // silence kept before the first word of a chunk
+    private const val LEAD_SEC = 0.02f      // natural attack kept before the first sound
+    private const val TAIL_SEC = 0.08f      // natural decay kept after the last sound
+    private const val FADE_SEC = 0.005f
 
     /**
-     * @param maxPauseSec longest silence kept inside the audio, in seconds. The silence at the very
-     *        end of the chunk is cut to half of this, because the next chunk adds its own lead-in.
+     * Cuts the silence before the first and after the last sound. "Silence" is anything quieter
+     * than about 4 % of the loud parts, so a faint hiss is cut too, not only digital zeros.
+     * Returns an empty array when there is no sound at all.
      */
-    fun compress(samples: FloatArray, sampleRate: Int, maxPauseSec: Float): FloatArray {
-        if (maxPauseSec >= OFF_AT || samples.isEmpty()) return samples
-
-        val frame = max(1, sampleRate * FRAME_MS / 1000)
+    fun trim(samples: FloatArray, rate: Int): FloatArray {
+        if (samples.isEmpty()) return samples
+        val frame = max(1, rate * FRAME_MS / 1000)
         val nFrames = (samples.size + frame - 1) / frame
         val rms = FloatArray(nFrames)
         for (f in 0 until nFrames) {
@@ -37,55 +35,77 @@ object Pauses {
             for (i in a until b) e += samples[i] * samples[i].toDouble()
             rms[f] = sqrt(e / (b - a)).toFloat()
         }
-
-        // Threshold relative to how loud this audio is (about -30 dB below its loud parts).
         val sorted = rms.copyOf().also { it.sort() }
-        val loud = sorted[(sorted.size * 0.95f).toInt().coerceAtMost(sorted.size - 1)]
-        if (loud < 1e-4f) return samples               // all silence: leave it alone
-        val thr = max(0.002f, loud * 0.03f)
+        val loud = sorted[((sorted.size - 1) * 0.95f).toInt()]
+        if (loud < 1e-4f) return FloatArray(0)
+        val thr = max(0.003f, loud * 0.04f)
 
-        val maxKeep = max(1, (maxPauseSec * 1000 / FRAME_MS).toInt())
-        val endKeep = max(1, maxKeep / 2)
-        val leadKeep = max(1, (LEAD_KEEP_SEC * 1000 / FRAME_MS).toInt())
+        var first = 0
+        while (first < nFrames && rms[first] < thr) first++
+        if (first >= nFrames) return FloatArray(0)
+        var last = nFrames - 1
+        while (last > first && rms[last] < thr) last--
 
-        val out = FloatArray(samples.size)
-        var o = 0
-        var f = 0
-        while (f < nFrames) {
-            if (rms[f] >= thr) {
-                val a = f * frame
-                val b = min(samples.size, a + frame)
-                System.arraycopy(samples, a, out, o, b - a); o += b - a
-                f++
-                continue
-            }
-            // a run of silent frames [f, g)
-            var g = f
-            while (g < nFrames && rms[g] < thr) g++
-            val len = g - f
-            val keep = when {
-                f == 0 -> min(len, leadKeep)
-                g == nFrames -> min(len, endKeep)
-                else -> min(len, maxKeep)
-            }
-            val a = f * frame
-            val b = min(samples.size, g * frame)
-            if (keep >= len) {
-                System.arraycopy(samples, a, out, o, b - a); o += b - a
-            } else if (f == 0) {                          // leading: keep the part next to the speech
-                val n = min(b - a, keep * frame)
-                System.arraycopy(samples, b - n, out, o, n); o += n
-            } else if (g == nFrames) {                    // trailing: keep the part next to the speech
-                val n = min(b - a, keep * frame)
-                System.arraycopy(samples, a, out, o, n); o += n
-            } else {                                      // middle: keep half at each side
-                val head = (keep / 2) * frame
-                val tail = (keep - keep / 2) * frame
-                System.arraycopy(samples, a, out, o, head); o += head
-                System.arraycopy(samples, b - tail, out, o, tail); o += tail
-            }
-            f = g
+        val start = max(0, first * frame - (LEAD_SEC * rate).toInt())
+        val end = min(samples.size, (last + 1) * frame + (TAIL_SEC * rate).toInt())
+        val out = samples.copyOfRange(start, end)
+
+        val fade = min(out.size / 2, (FADE_SEC * rate).toInt())
+        for (i in 0 until fade) {
+            val g = i / fade.toFloat()
+            if (start > 0) out[i] *= g
+            if (end < samples.size) out[out.size - 1 - i] *= g
         }
-        return out.copyOf(o)
+        return out
+    }
+}
+
+/** Collects speech and exact-length silences into one mono buffer. */
+class AudioBuilder(private val rate: Int) {
+    private var buf = FloatArray(rate * 8)
+    private var n = 0
+    private var trailing = 0          // samples of silence added at the very end
+    private var hasSpeech = false
+
+    private fun ensure(extra: Int) {
+        if (n + extra > buf.size) buf = buf.copyOf(max(buf.size * 2, n + extra))
+    }
+
+    fun addSpeech(a: FloatArray) {
+        if (a.isEmpty()) return
+        ensure(a.size)
+        System.arraycopy(a, 0, buf, n, a.size)
+        n += a.size
+        trailing = 0
+        hasSpeech = true
+    }
+
+    /** Silence is never added before the first sound. */
+    fun addSilence(sec: Float) {
+        val k = (sec * rate).toInt()
+        if (k <= 0 || !hasSpeech) return
+        ensure(k)                     // the buffer is zero-filled beyond [n], so this is silence
+        n += k
+        trailing += k
+    }
+
+    /** Makes the silence at the end exactly [sec] long when it is shorter. */
+    fun padTrailingTo(sec: Float) {
+        val want = (sec * rate).toInt()
+        if (hasSpeech && trailing < want) addSilence((want - trailing) / rate.toFloat())
+    }
+
+    val sizeSamples: Int get() = n
+
+    /** 16-bit little-endian PCM. */
+    fun toPcm(): ByteArray {
+        val pcm = ByteArray(n * 2)
+        var o = 0
+        for (i in 0 until n) {
+            val s = (buf[i] * 32767f).toInt().coerceIn(-32768, 32767)
+            pcm[o++] = (s and 0xff).toByte()
+            pcm[o++] = ((s shr 8) and 0xff).toByte()
+        }
+        return pcm
     }
 }
