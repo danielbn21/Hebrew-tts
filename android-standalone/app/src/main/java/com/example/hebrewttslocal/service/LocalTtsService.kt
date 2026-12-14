@@ -3,6 +3,7 @@ package com.example.hebrewttslocal.service
 import android.media.AudioFormat
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
@@ -15,12 +16,21 @@ import com.example.hebrewttslocal.core.Chunker
 import com.example.hebrewttslocal.tts.AudioEffects
 import com.example.hebrewttslocal.tts.Diagnostics
 import com.example.hebrewttslocal.tts.LocalEngine
+import com.example.hebrewttslocal.tts.SpeechPipeline
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Android system TTS engine that does everything on the phone (no server).
- * Text is split into sentence-sized chunks; Android plays chunk N while chunk N+1 is being
- * synthesized, so long text starts quickly.
+ *
+ * Android blocks [SynthesisCallback.audioAvailable] while more than ~500 ms of audio is waiting to
+ * play. If synthesis ran on that same thread, the next chunk would only be started when the current
+ * one is nearly over, and every chunk boundary would be a pause. So the audio is made by a
+ * [SpeechPipeline] on its own threads, up to ~45 s ahead of playback; this thread only moves
+ * finished audio into Android's queue. The first chunk is kept small so speech starts quickly.
  *
  * Language is ignored on purpose, like the server version: Hebrew and English are detected per
  * segment, so mixed text works whichever language Android thinks it is speaking.
@@ -28,10 +38,27 @@ import java.util.Locale
 class LocalTtsService : TextToSpeechService() {
 
     @Volatile private var stopped = false
+    @Volatile private var pipeline: SpeechPipeline<*, *>? = null
     private var currentLang = arrayOf("heb", "ISR", "")
-    private var engine: LocalEngine? = null
+    @Volatile private var engine: LocalEngine? = null
     private val main = Handler(Looper.getMainLooper())
-    private val releaseTask = Runnable { engine?.release() }
+
+    /** Warm-up and releasing the models happen here, never on the main thread. */
+    private val background = Executors.newSingleThreadExecutor()
+    private val active = AtomicInteger(0)                  // requests being synthesized right now
+
+    private val releaseTask = Runnable {
+        try {
+            background.execute {
+                if (active.get() == 0 && engine?.release() == false) scheduleRelease()   // busy: try later
+            }
+        } catch (_: RejectedExecutionException) { }
+    }
+
+    private fun scheduleRelease() {
+        main.removeCallbacks(releaseTask)
+        main.postDelayed(releaseTask, IDLE_RELEASE_MS)
+    }
 
     private val voices: List<Voice> by lazy {
         listOf(
@@ -63,11 +90,38 @@ class LocalTtsService : TextToSpeechService() {
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String =
         if (lang?.lowercase(Locale.ROOT) in setOf("eng", "en")) "english-local" else "hebrew-local"
 
-    override fun onStop() { stopped = true }
+    override fun onCreate() {
+        super.onCreate()
+        warmUp()
+    }
+
+    /**
+     * Android binds this service as soon as a reading app starts its TTS, which is before the first
+     * sentence is sent. Loading the models now means the first sentence does not wait for them.
+     */
+    private fun warmUp() {
+        val settings = Settings(this)
+        if (ModelStore.missing(this, settings).isNotEmpty()) return
+        try {
+            background.execute {
+                try { engine().warmUp(settings) } catch (e: Throwable) { Log.w(TAG, "Warm-up failed", e) }
+                scheduleRelease()                          // frees the models again if nothing is ever spoken
+            }
+        } catch (_: RejectedExecutionException) { }
+    }
+
+    override fun onStop() {
+        stopped = true
+        pipeline?.cancel()
+    }
 
     override fun onDestroy() {
         main.removeCallbacks(releaseTask)
-        engine?.close()
+        pipeline?.cancel()
+        val e = engine
+        engine = null
+        background.execute { e?.close() }                  // waits for running work, off the main thread
+        background.shutdown()
         super.onDestroy()
     }
 
@@ -76,7 +130,18 @@ class LocalTtsService : TextToSpeechService() {
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
         stopped = false
+        active.incrementAndGet()
         main.removeCallbacks(releaseTask)
+        try {
+            synthesize(request, callback)
+        } finally {
+            active.decrementAndGet()
+            // The Hebrew model is big: give the memory back after a while without requests.
+            scheduleRelease()
+        }
+    }
+
+    private fun synthesize(request: SynthesisRequest, callback: SynthesisCallback) {
         val settings = Settings(this)
         val text = request.charSequenceText?.toString().orEmpty()
 
@@ -91,36 +156,49 @@ class LocalTtsService : TextToSpeechService() {
         val speed = (settings.rate * sysRate).coerceIn(0.5f, 3.0f)
         val pitch = (settings.pitch * sysPitch).coerceIn(0.5f, 2.0f)
 
-        // Chunks, each flagged when it is the last one of a paragraph that is followed by another one,
-        // so the paragraph pause is only added between paragraphs (never after the last one).
-        val jobs = ArrayList<Pair<String, Boolean>>()
-        val paragraphs = PARAGRAPH.split(text.trim()).filter { it.isNotBlank() }
-        for ((pi, para) in paragraphs.withIndex()) {
-            val chunks = Chunker.split(para)
-            for ((ci, chunk) in chunks.withIndex()) jobs.add(chunk to (ci == chunks.lastIndex && pi < paragraphs.lastIndex))
-        }
+        val eng = engine()
+        val rate = LocalEngine.OUTPUT_RATE
+        val prepareMs = AtomicLong()
+        val voiceMs = AtomicLong()
+        val audioMs = AtomicLong()
+        val made = AtomicInteger()
+
+        val pipe = SpeechPipeline(
+            jobs = Chunker.plan(text),
+            // Stage 1 (own thread): text -> phonemes
+            prepare = { job ->
+                val t0 = SystemClock.elapsedRealtime()
+                val prepared = eng.prepare(job.text, settings, job.paragraphEnd)
+                val took = SystemClock.elapsedRealtime() - t0
+                prepareMs.addAndGet(took)
+                Log.i(TAG, "chunk ${job.text.length} chars: text analysis took $took ms")
+                prepared
+            },
+            // Stage 2 (own thread): phonemes -> audio, with speed and pitch applied
+            render = { prepared ->
+                val t0 = SystemClock.elapsedRealtime()
+                val pcm = AudioEffects.process(eng.render(prepared, settings), rate, speed, pitch)
+                val took = SystemClock.elapsedRealtime() - t0
+                voiceMs.addAndGet(took)
+                val ms = pcm.size / 2 * 1000L / rate
+                if (pcm.isNotEmpty()) { audioMs.addAndGet(ms); made.incrementAndGet() }
+                // The two stages overlap with other chunks, so their "took" times may add up to more than
+                // the audio; only "silence between chunks" (Speed check, "done:" line) means real gaps.
+                Log.i(TAG, "chunk voice took $took ms, audio $ms ms")
+                pcm
+            },
+            bytesPerSecond = rate * 2,
+            cushionMs = ANDROID_QUEUE_MS,
+        )
+        pipeline = pipe
 
         try {
-            callback.start(LocalEngine.OUTPUT_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
-            val started = System.currentTimeMillis()
-            var firstMs = -1L
-            var synthMs = 0L
-            var audioMs = 0L
-            var made = 0
-            for ((chunk, paragraphEnd) in jobs) {
-                if (stopped) return
-                val t0 = System.currentTimeMillis()
-                val raw = engine().synthesizeChunk(chunk, settings, paragraphEnd)
-                val took = System.currentTimeMillis() - t0
-                if (raw.isEmpty()) continue
-                if (firstMs < 0) firstMs = System.currentTimeMillis() - started
-                val audio = AudioEffects.process(raw, LocalEngine.OUTPUT_RATE, speed, pitch)
-                synthMs += took
-                audioMs += audio.size / 2 * 1000L / LocalEngine.OUTPUT_RATE
-                made++
-                // If "took" is longer than "audio", playback has to wait for synthesis between chunks.
-                Log.i(TAG, "chunk ${chunk.length} chars: took $took ms, audio ${audio.size / 2 * 1000L / LocalEngine.OUTPUT_RATE} ms")
-                val max = callback.maxBufferSize
+            callback.start(rate, AudioFormat.ENCODING_PCM_16BIT, 1)
+            pipe.start()
+            val max = callback.maxBufferSize
+            while (!stopped) {
+                val audio = pipe.take() ?: break
+                // This call blocks while >500 ms is queued - fine, the pipeline keeps working meanwhile.
                 var off = 0
                 while (off < audio.size && !stopped) {
                     val n = minOf(max, audio.size - off)
@@ -128,20 +206,22 @@ class LocalTtsService : TextToSpeechService() {
                     off += n
                 }
             }
-            Diagnostics.record(made, firstMs.coerceAtLeast(0), synthMs, audioMs)
+            if (stopped) return
+            Diagnostics.record(made.get(), pipe.firstAudioMs.coerceAtLeast(0), prepareMs.get(), voiceMs.get(), audioMs.get(), pipe.stallMs)
+            Log.i(TAG, "done: first audio after ${pipe.firstAudioMs} ms, silence between chunks ${pipe.stallMs} ms")
             callback.done()
         } catch (e: Throwable) {
             Log.e(TAG, "Synthesis failed", e)
             callback.error()
         } finally {
-            // The Hebrew model is big: give the memory back after 2 minutes without requests.
-            main.postDelayed(releaseTask, IDLE_RELEASE_MS)
+            pipe.cancel()
+            pipeline = null
         }
     }
 
     companion object {
         private const val TAG = "HebrewTtsLocal"
-        private val PARAGRAPH = Regex("\\n\\s*\\n")
-        private const val IDLE_RELEASE_MS = 120_000L
+        private const val ANDROID_QUEUE_MS = 450L             // audio Android still has queued when we ask for more
+        private const val IDLE_RELEASE_MS = 300_000L          // models stay loaded 5 min after the last request
     }
 }

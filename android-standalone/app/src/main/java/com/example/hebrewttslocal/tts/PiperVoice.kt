@@ -40,6 +40,8 @@ class PiperVoice(
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(threads)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            // Do not busy-wait for work between operations: Phonikud runs at the same time.
+            addConfigEntry("session.intra_op.allow_spinning", "0")
         }
         session = env.createSession(modelFile.absolutePath, opts)
         hasSid = "sid" in session.inputNames
