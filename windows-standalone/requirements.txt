@@ -1,0 +1,12 @@
+phonikud
+phonikud-onnx
+piper-onnx
+onnxruntime
+numpy
+sounddevice
+keyboard
+pyperclip
+pystray
+pillow
+pytesseract
+pyinstaller
