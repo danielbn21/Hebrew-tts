@@ -47,9 +47,10 @@ class Reader:
             with sd.OutputStream(samplerate=engine.RATE, channels=1, dtype="float32") as out:
                 while self.index < len(self.parts) and not stop.is_set():
                     for i in (self.index, self.index + 1):
-                        if i < len(self.parts) and i not in ahead:
-                            ahead[i] = pool.submit(engine.synthesize, self.parts[i])
-                    job = ahead[self.index]
+                        if i < len(self.parts) and (i not in ahead or ahead[i][0] != engine.version):
+                            ahead[i] = engine.version, pool.submit(engine.synthesize, self.parts[i])
+                    version, job = ahead[self.index]
+                    newer = None
                     while not job.done():
                         if stop.wait(0.05):
                             return
@@ -58,6 +59,15 @@ class Reader:
                         if stop.is_set():
                             self.pos = max(0, self.pos - engine.RATE // 4)  # small overlap on resume
                             return
+                        # a slider or voice changed: redo this chunk, keep playing meanwhile
+                        if newer is None and version != engine.version:
+                            version = engine.version
+                            newer = pool.submit(engine.synthesize, self.parts[self.index])
+                        if newer and newer.done():
+                            new, newer = newer.result(), None
+                            self.pos = self.pos * len(new) // len(audio)    # same place in the text
+                            audio = new
+                            continue
                         out.write(audio[self.pos:self.pos + 1024])
                         self.pos += 1024
                     self.index, self.pos = self.index + 1, 0
@@ -110,7 +120,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Hebrew Reader")
-        self.geometry("560x620")
+        self.geometry("560x660")
         self.status = tk.StringVar(value="Ready")
         ttk.Label(self, textvariable=self.status).pack(side="bottom", anchor="w", padx=8, pady=4)
         tabs = ttk.Notebook(self)
@@ -153,16 +163,26 @@ class App(tk.Tk):
                        command=lambda k=key: self.bind_hotkey(k)).pack(side="left")
         ttk.Button(setup, text="Download default models",
                    command=lambda: self.task(lambda: engine.download_defaults(self.say))).pack(anchor="w", pady=8)
-        self.combos = {}
+        self.combos, self.piper_buttons = {}, []
         for lang, label in (("he", "Hebrew voice"), ("en", "English voice")):
             f = ttk.LabelFrame(setup, text=label, padding=6)
             f.pack(fill="x", pady=4)
+            if lang == "en":
+                row3 = ttk.Frame(f)
+                row3.pack(fill="x", pady=(0, 4))
+                ttk.Label(row3, text="Engine").pack(side="left")
+                self.engine_box = ttk.Combobox(row3, state="readonly", values=("Piper", "Kokoro"), width=12)
+                self.engine_box.pack(side="left", padx=6)
+                self.engine_box.bind("<<ComboboxSelected>>", lambda e: self.select_engine())
             c = self.combos[lang] = ttk.Combobox(f, state="readonly")
             c.pack(fill="x")
             c.bind("<<ComboboxSelected>>", lambda e, l=lang: self.select(l, self.combos[l].get()))
             for text, fn in (("Browse", self.browse), ("From URL", self.from_url),
                              ("From file", self.from_file), ("Delete", self.delete)):
-                ttk.Button(f, text=text, command=lambda fn=fn, l=lang: fn(l)).pack(side="left", pady=4)
+                b = ttk.Button(f, text=text, command=lambda fn=fn, l=lang: fn(l))
+                b.pack(side="left", pady=4)
+                if lang == "en":
+                    self.piper_buttons.append(b)
         self.refresh()
         for key in self.entries:
             self.bind_hotkey(key)
@@ -191,6 +211,7 @@ class App(tk.Tk):
             except Exception as e:
                 traceback.print_exc()
                 self.say(f"Error: {e}")
+                ui_queue.put(self.refresh)
         self.status.set("Working...")
         threading.Thread(target=run, daemon=True).start()
 
@@ -229,18 +250,46 @@ class App(tk.Tk):
         self.task(lambda: ocr.read_image(image), done)
 
     def refresh(self):
+        kokoro = cfg["en_engine"] == "kokoro"
+        self.engine_box.configure(state="readonly")
+        self.engine_box.set("Kokoro" if kokoro else "Piper")
+        for b in self.piper_buttons:
+            b.state(["disabled" if kokoro else "!disabled"])
         for lang, c in self.combos.items():
-            c["values"] = engine.installed(lang)
-            c.set(cfg[f"{lang}_voice"])
+            if lang == "en" and kokoro:
+                c["values"] = engine.kokoro_voices()
+                c.set(cfg["kokoro_voice"])
+            else:
+                c["values"] = engine.installed(lang)
+                c.set(cfg[f"{lang}_voice"])
+
+    def select_engine(self):
+        name = self.engine_box.get().lower()
+        def use(_=None):
+            cfg["en_engine"] = name
+            engine.save()
+            self.refresh()
+            self.status.set(f"English engine: {name.title()}")
+        if name == "kokoro" and not engine.kokoro_ready():
+            self.engine_box.configure(state="disabled")     # no second download meanwhile
+            self.task(lambda: engine.download_kokoro(self.say), use)
+        else:
+            use()
 
     def select(self, lang, name):
-        cfg[f"{lang}_voice"] = name
+        cfg["kokoro_voice" if lang == "en" and cfg["en_engine"] == "kokoro" else f"{lang}_voice"] = name
         engine.save()
         self.refresh()
         self.status.set(f"Using {name}")
 
     def fetch(self, lang, model, config):
-        self.task(lambda: engine.add_voice(lang, model, config), lambda name: self.select(lang, name))
+        self.task(lambda: engine.add_voice(lang, model, config), lambda name: self.added(lang, name))
+
+    def added(self, lang, name):
+        cfg[f"{lang}_voice"] = name
+        engine.save()
+        self.refresh()
+        self.status.set(f"Added {name}")
 
     def browse(self, lang):
         def show(voices):

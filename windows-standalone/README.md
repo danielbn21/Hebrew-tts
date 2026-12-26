@@ -13,3 +13,8 @@ then stops and resumes it. The recognised text also appears on the Speak tab so 
 - To read from apps running as administrator, run the reader as administrator too.
 - Only text on the clipboard is restored after copying a selection.
 - eSpeak NG is GPL-3.0 and the Phonikud voices are non-commercial: check before sharing.
+
+## English engine
+Setup tab, **English voice**: choose **Piper** (default) or **Kokoro**. Kokoro downloads about 355 MB the
+first time you select it, then offers American and British voices. Hebrew is unaffected.
+The Kokoro model and voices are Apache-2.0; `kokoro-onnx` is MIT.

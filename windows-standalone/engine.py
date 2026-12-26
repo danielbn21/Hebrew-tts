@@ -1,4 +1,5 @@
 """On-device Hebrew/English synthesis and model management."""
+import functools
 import json, os, re, shutil, sys, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -12,7 +13,10 @@ RATE = 22050
 HE_REPO = "thewh1teagle/phonikud-tts-checkpoints"
 EN_REPO = "rhasspy/piper-voices"
 PHONIKUD = MODELS / "phonikud-1.0.int8.onnx"
-DEFAULTS = dict(he_voice="shaul", en_voice="en_US-joe-medium", he_speed=1.0, en_speed=1.0,
+KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
+KOKORO_MODEL = MODELS / "kokoro" / "kokoro-v1.0.onnx"
+KOKORO_VOICES = MODELS / "kokoro" / "voices-v1.0.bin"
+DEFAULTS = dict(he_voice="shaul", en_voice="en_US-joe-medium", en_engine="piper", kokoro_voice="af_heart", he_speed=1.0, en_speed=1.0,
                 rate=1.0, pitch=1.0, pause_sentence=0.25, pause_comma=0.10,
                 pause_paragraph=0.50, hotkey="ctrl+alt+h", ocr_hotkey="ctrl+alt+o")
 CONFIG = BASE / "config.json"
@@ -22,7 +26,11 @@ except (OSError, ValueError):
     cfg = dict(DEFAULTS)
 _loaded = {}
 
+version = 0
+
 def save():
+    global version
+    version += 1
     CONFIG.write_text(json.dumps(cfg, indent=2), "utf-8")
 
 def download(url, dest):
@@ -89,9 +97,38 @@ def download_defaults(status=print):
         if not data.exists():
             status(f"Downloading OCR data ({lang})...")
             download(f"https://github.com/tesseract-ocr/tessdata_best/raw/main/{lang}.traineddata", data)
+    if cfg["en_engine"] == "kokoro":
+        download_kokoro(status)
     status("Preparing Hebrew tokenizer...")
     phonikud()
     status("All default models are ready.")
+
+def kokoro_ready():
+    return KOKORO_MODEL.exists() and KOKORO_VOICES.exists()
+
+def download_kokoro(status=print):
+    for path, note in ((KOKORO_VOICES, "voices, about 28 MB"), (KOKORO_MODEL, "model, about 326 MB")):
+        if not path.exists():
+            status(f"Downloading Kokoro {note}...")
+            download(f"{KOKORO_URL}/{path.name}", path)
+
+def kokoro_voices():
+    """English voices only: a = American, b = British; f/m = female/male."""
+    if not KOKORO_VOICES.exists():
+        return []
+    with np.load(KOKORO_VOICES) as data:
+        return sorted(v for v in data.files if re.match(r"[ab][fm]_", v))
+
+def kokoro():
+    if "kokoro" not in _loaded:
+        from kokoro_onnx import Kokoro
+        _loaded["kokoro"] = Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
+    return _loaded["kokoro"]
+
+def speak_kokoro(text, length_scale):
+    name = cfg["kokoro_voice"]
+    speed = min(2.0, max(0.5, 1 / length_scale))      # Kokoro rejects anything outside this
+    return kokoro().create(text, voice=name, speed=speed, lang="en-gb" if name.startswith("b") else "en-us")
 
 def phonikud():
     if "nikud" not in _loaded:
@@ -102,16 +139,22 @@ def phonikud():
 def voice(lang):
     name = cfg[f"{lang}_voice"]
     if (lang, name) not in _loaded:
-        from piper_onnx import Piper
+        import piper_onnx
+        # piper-onnx opens the voice's UTF-8 JSON with the Windows code page ("charmap" error)
+        piper_onnx.open = functools.partial(open, encoding="utf-8")
         path = MODELS / lang / f"{name}.onnx"
-        _loaded[lang, name] = Piper(str(path), f"{path}.json")
+        _loaded[lang, name] = piper_onnx.Piper(str(path), f"{path}.json")
     return _loaded[lang, name]
+
+def join_thousands(text):
+    """2,000 -> 2000 and 1,250,000 -> 1250000. Lists such as "1,2,3" or "100, 200" stay as they are."""
+    return re.sub(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?!,?\d)", lambda m: m[0].replace(",", ""), text)
 
 def chunks(text):
     """Cut at punctuation and line breaks into [(text, pause_setting)]."""
     out = []
     for para in re.split(r"\n\s*\n", text.strip()):
-        para = " ".join(para.split())
+        para = join_thousands(" ".join(para.split()))
         for part in re.split(r"(?<!\bMr\.)(?<!\bDr\.)(?<!\bMrs\.)(?<=[.!?…,;:])\s+", para):
             if part:
                 out.append((part, "pause_comma" if part[-1] in ",;:" else "pause_sentence"))
@@ -136,6 +179,9 @@ def segments(text):
 
 def phonemes(text):
     from phonikud import phonemize
+    text = join_thousands(text)
+    # "ב-2026": the hyphen only joins a Hebrew prefix to a number, but it was read as "minus"
+    text = re.sub(r"(?<=[\u0591-\u05f4])[-\u2010\u2011\u2013\u05be](?=\d)", "", text)
     return phonemize(phonikud().add_diacritics(text))
 
 def synthesize(chunk):
@@ -149,6 +195,8 @@ def synthesize(chunk):
         scale = pitch / (cfg[f"{lang}_speed"] * cfg["rate"])
         if lang == "he":
             x, sr = voice(lang).create(phonemes(seg), is_phonemes=True, length_scale=scale)
+        elif cfg["en_engine"] == "kokoro":
+            x, sr = speak_kokoro(seg, scale)
         else:
             x, sr = voice(lang).create(seg, length_scale=scale)
         x = np.asarray(x, np.float32).ravel()
