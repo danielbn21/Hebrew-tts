@@ -15,6 +15,11 @@ then stops and resumes it. The recognised text also appears on the Speak tab so 
 - eSpeak NG is GPL-3.0 and the Phonikud voices are non-commercial: check before sharing.
 
 ## English engine
-Setup tab, **English voice**: choose **Piper** (default) or **Kokoro**. Kokoro downloads about 355 MB the
+Setup tab, **English voice**: choose **Piper** (default), **Kokoro** or **Windows**.
+Windows uses the English voices installed in Windows and needs no download. Kokoro downloads about 355 MB the
 first time you select it, then offers American and British voices. Hebrew is unaffected.
 The Kokoro model and voices are Apache-2.0; `kokoro-onnx` is MIT.
+
+## Screen capture controls
+Press the capture hotkey again to cancel (also Esc or right-click). While the spinner turns, either hotkey cancels.
+Afterwards the read hotkey pauses and resumes the captured text, until you capture again or select different text.

@@ -7,14 +7,19 @@ from PIL import Image, ImageGrab, ImageOps, ImageStat, ImageTk
 import engine
 
 os.environ["TESSDATA_PREFIX"] = str(engine.MODELS / "tessdata")
-_overlay = None
+_overlay, _close = None, None
+
+def cancel_region():
+    if _overlay and _overlay.winfo_exists():
+        _close()
 
 def select_region(root, done):
-    """Freeze the screen, let the user drag a box, then call done(image). Esc or right-click cancels."""
-    global _overlay
+    """Freeze the screen, let the user drag a box, then call done(image), or done(None) if cancelled."""
+    global _overlay, _close
     if _overlay and _overlay.winfo_exists():
         return
     x, y, w, h = (ctypes.windll.user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))  # all monitors
+    previous = ctypes.windll.user32.GetForegroundWindow()     # the overlay takes the focus
     shot = ImageGrab.grab(all_screens=True)
     win = _overlay = tk.Toplevel(root)
     win.overrideredirect(True)
@@ -26,6 +31,13 @@ def select_region(root, done):
     canvas.create_image(0, 0, image=canvas.photo, anchor="nw")
     start, box = [0, 0], canvas.create_rectangle(0, 0, 0, 0, outline="#00aaff", width=2)
 
+    def close(image=None):
+        win.destroy()
+        ctypes.windll.user32.SetForegroundWindow(previous)
+        done(image)
+
+    _close = close
+
     def press(e):
         start[:] = e.x, e.y
 
@@ -35,15 +47,14 @@ def select_region(root, done):
     def release(e):
         left, right = sorted((start[0], e.x))
         top, bottom = sorted((start[1], e.y))
-        win.destroy()
-        if right - left > 8 and bottom - top > 8:
-            done(shot.crop((left, top, right, bottom)))
+        big_enough = right - left > 8 and bottom - top > 8
+        close(shot.crop((left, top, right, bottom)) if big_enough else None)
 
     canvas.bind("<ButtonPress-1>", press)
     canvas.bind("<B1-Motion>", drag)
     canvas.bind("<ButtonRelease-1>", release)
-    canvas.bind("<Button-3>", lambda e: win.destroy())
-    win.bind("<Escape>", lambda e: win.destroy())
+    canvas.bind("<Button-3>", lambda e: close())
+    win.bind("<Escape>", lambda e: close())
     win.focus_force()
 
 def read_image(image):

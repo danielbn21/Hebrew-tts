@@ -1,5 +1,5 @@
 """On-device Hebrew/English synthesis and model management."""
-import functools
+import asyncio, functools, io, wave
 import json, os, re, shutil, sys, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -16,7 +16,7 @@ PHONIKUD = MODELS / "phonikud-1.0.int8.onnx"
 KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
 KOKORO_MODEL = MODELS / "kokoro" / "kokoro-v1.0.onnx"
 KOKORO_VOICES = MODELS / "kokoro" / "voices-v1.0.bin"
-DEFAULTS = dict(he_voice="shaul", en_voice="en_US-joe-medium", en_engine="piper", kokoro_voice="af_heart", he_speed=1.0, en_speed=1.0,
+DEFAULTS = dict(he_voice="shaul", en_voice="en_US-joe-medium", en_engine="piper", kokoro_voice="af_heart", windows_voice="", he_speed=1.0, en_speed=1.0,
                 rate=1.0, pitch=1.0, pause_sentence=0.25, pause_comma=0.10,
                 pause_paragraph=0.50, hotkey="ctrl+alt+h", ocr_hotkey="ctrl+alt+o")
 CONFIG = BASE / "config.json"
@@ -130,6 +130,39 @@ def speak_kokoro(text, length_scale):
     speed = min(2.0, max(0.5, 1 / length_scale))      # Kokoro rejects anything outside this
     return kokoro().create(text, voice=name, speed=speed, lang="en-gb" if name.startswith("b") else "en-us")
 
+def windows_voices():
+    """English voices built into Windows, as {label: voice}. Narrator's "Natural" voices are not offered to apps."""
+    try:
+        from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+        return {f"{v.display_name} ({v.language})": v for v in SpeechSynthesizer.all_voices
+                if v.language.lower().startswith("en")}
+    except Exception as e:
+        print("Windows voices unavailable:", e)
+        return {}
+
+async def _windows_wav(text, voice, rate):
+    from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+    from winrt.windows.storage.streams import DataReader
+    synth = SpeechSynthesizer()
+    synth.voice = voice
+    synth.options.speaking_rate = rate
+    stream = await synth.synthesize_text_to_stream_async(text)
+    reader = DataReader(stream.get_input_stream_at(0))
+    data = bytearray(stream.size)
+    await reader.load_async(len(data))
+    reader.read_bytes(data)
+    return bytes(data)
+
+def speak_windows(text, length_scale):
+    voices = windows_voices()
+    if not voices:
+        raise RuntimeError("No English Windows voice found. Add one in Windows Settings > Time & language > Speech.")
+    voice = voices.get(cfg["windows_voice"]) or next(iter(voices.values()))
+    rate = min(6.0, max(0.5, 1 / length_scale))       # the range Windows accepts
+    with wave.open(io.BytesIO(asyncio.run(_windows_wav(text, voice, rate)))) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+        return x.reshape(-1, w.getnchannels()).mean(axis=1), w.getframerate()
+
 def phonikud():
     if "nikud" not in _loaded:
         from phonikud_onnx import Phonikud
@@ -197,6 +230,8 @@ def synthesize(chunk):
             x, sr = voice(lang).create(phonemes(seg), is_phonemes=True, length_scale=scale)
         elif cfg["en_engine"] == "kokoro":
             x, sr = speak_kokoro(seg, scale)
+        elif cfg["en_engine"] == "windows":
+            x, sr = speak_windows(seg, scale)
         else:
             x, sr = voice(lang).create(seg, length_scale=scale)
         x = np.asarray(x, np.float32).ravel()

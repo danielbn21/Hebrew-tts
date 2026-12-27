@@ -20,6 +20,7 @@ class Reader:
     def __init__(self):
         self.text, self.parts, self.index, self.pos = "", [], 0, 0
         self.stop_flag, self.thread = threading.Event(), None
+        self.sounding = threading.Event()
 
     def stop(self):
         playing = bool(self.thread and self.thread.is_alive())
@@ -38,6 +39,7 @@ class Reader:
         if self.index >= len(self.parts):       # finished: replay from the top
             self.index = self.pos = 0
         self.stop_flag = threading.Event()
+        self.sounding.clear()
         self.thread = threading.Thread(target=self.run, args=(self.stop_flag,), daemon=True)
         self.thread.start()
 
@@ -69,6 +71,7 @@ class Reader:
                             audio = new
                             continue
                         out.write(audio[self.pos:self.pos + 1024])
+                        self.sounding.set()
                         self.pos += 1024
                     self.index, self.pos = self.index + 1, 0
         except Exception as e:
@@ -78,6 +81,23 @@ class Reader:
 reader = Reader()
 busy = threading.Lock()
 last_selection = ""     # kept apart from reader.text, which may come from OCR or the Speak tab
+ocr_stage = None        # None, "preparing", "selecting" or "working"
+held = set()
+
+def once_per_press(key, action):
+    """A held hotkey auto-repeats: run the action once, until the keys are let go."""
+    def release():
+        end = time.time() + 10
+        while time.time() < end and keyboard.is_pressed(cfg[key]):
+            time.sleep(0.03)
+        held.discard(key)
+
+    def fire():
+        if key not in held:
+            held.add(key)
+            threading.Thread(target=release, daemon=True).start()
+            action()
+    return fire
 
 def selected_text():
     """Copy the selection, then restore the clipboard text. Empty string if nothing was copied."""
@@ -103,6 +123,8 @@ def selected_text():
 
 def toggle():
     global last_selection
+    if ocr_stage:           # during a capture or OCR, this hotkey only cancels
+        return ui_queue.put(lambda: app.cancel_ocr())
     if not busy.acquire(blocking=False):
         return
     try:
@@ -115,6 +137,41 @@ def toggle():
             reader.resume()
     finally:
         busy.release()
+
+class Spinner(tk.Toplevel):
+    """Turning arc beside the mouse pointer. Parked off screen when idle, so showing it never moves the focus."""
+    def __init__(self, root):
+        super().__init__(root)
+        self.overrideredirect(True)
+        self.geometry("36x36+-32000+-32000")
+        self.attributes("-topmost", True)
+        self.attributes("-transparentcolor", "#010203")
+        c = self.canvas = tk.Canvas(self, width=36, height=36, bg="#010203", highlightthickness=0)
+        c.pack()
+        c.create_oval(5, 5, 31, 31, outline="#ffffff", width=7)
+        self.arc = c.create_arc(5, 5, 31, 31, style="arc", outline="#2980b9", width=5, extent=100)
+        self.update_idletasks()
+        user32, hwnd = ctypes.windll.user32, int(self.wm_frame(), 16)
+        # extended style: no activate, tool window, click-through, layered
+        user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x08000000 | 0x80 | 0x20 | 0x80000)
+        self.angle, self.timer = 0, None
+
+    def show(self):
+        if self.timer is None:
+            self.turn()
+
+    def turn(self):
+        self.angle = (self.angle - 18) % 360
+        self.canvas.itemconfigure(self.arc, start=self.angle)
+        x, y = self.winfo_pointerxy()
+        self.geometry(f"+{x + 18}+{y + 18}")
+        self.timer = self.after(30, self.turn)
+
+    def hide(self):
+        if self.timer is not None:
+            self.after_cancel(self.timer)
+            self.timer = None
+            self.geometry("+-32000+-32000")
 
 class App(tk.Tk):
     def __init__(self):
@@ -131,8 +188,9 @@ class App(tk.Tk):
 
         self.box = tk.Text(speak, wrap="word", height=12, font=("Segoe UI", 12))
         self.box.pack(fill="both", expand=True)
-        for label, fn in (("Speak", lambda: reader.start(self.input())), ("Stop", reader.stop),
-                          ("Resume", lambda: reader.text and reader.resume()),
+        for label, fn in (("Speak", lambda: (self.cancel_ocr(), reader.start(self.input()))),
+                          ("Stop", lambda: (self.cancel_ocr(), reader.stop())),
+                          ("Resume", lambda: (self.cancel_ocr(), reader.text and reader.resume())),
                           ("Show phonemes (Hebrew)", self.show_phonemes)):
             ttk.Button(speak, text=label, command=fn).pack(side="left", pady=6, padx=2)
 
@@ -171,7 +229,7 @@ class App(tk.Tk):
                 row3 = ttk.Frame(f)
                 row3.pack(fill="x", pady=(0, 4))
                 ttk.Label(row3, text="Engine").pack(side="left")
-                self.engine_box = ttk.Combobox(row3, state="readonly", values=("Piper", "Kokoro"), width=12)
+                self.engine_box = ttk.Combobox(row3, state="readonly", values=("Piper", "Kokoro", "Windows"), width=12)
                 self.engine_box.pack(side="left", padx=6)
                 self.engine_box.bind("<<ComboboxSelected>>", lambda e: self.select_engine())
             c = self.combos[lang] = ttk.Combobox(f, state="readonly")
@@ -183,6 +241,7 @@ class App(tk.Tk):
                 b.pack(side="left", pady=4)
                 if lang == "en":
                     self.piper_buttons.append(b)
+        self.ocr_job, self.spinner = 0, Spinner(self)
         self.refresh()
         for key in self.entries:
             self.bind_hotkey(key)
@@ -224,8 +283,8 @@ class App(tk.Tk):
         new = self.entries[key].get().strip().lower()
         if any(new == cfg[k] for k in self.entries if k != key):
             return messagebox.showerror("Hotkey", "The two hotkeys must be different.")
-        action = (lambda: threading.Thread(target=toggle, daemon=True).start()) if key == "hotkey" \
-            else (lambda: ui_queue.put(self.snip))
+        action = once_per_press(key, (lambda: threading.Thread(target=toggle, daemon=True).start())
+                                if key == "hotkey" else (lambda: ui_queue.put(self.snip)))
         try:
             handle = keyboard.add_hotkey(new, action)
         except ValueError:
@@ -236,29 +295,108 @@ class App(tk.Tk):
         engine.save()
 
     def snip(self):
+        """OCR hotkey: start a capture, or cancel the one in progress."""
+        global ocr_stage
+        if ocr_stage:
+            return self.cancel_ocr()
         reader.stop()
-        ocr.select_region(self, self.read_image)
+        ocr_stage = "preparing"
+        self.ocr_job += 1
+        job = self.ocr_job
 
-    def read_image(self, image):
-        def done(text):
-            if not text:
-                return self.status.set("No text found in that area.")
-            self.status.set("Reading screen text")
-            self.box.delete("1.0", "end")
-            self.box.insert("1.0", text)
-            reader.start(text)
-        self.task(lambda: ocr.read_image(image), done)
+        def prepare():
+            # what is highlighted now is "old": only a different selection replaces the screen text
+            try:
+                with busy:
+                    selected = selected_text()
+            except Exception:
+                traceback.print_exc()
+                selected = ""
+            ui_queue.put(lambda: self.select_area(job, selected))
+        threading.Thread(target=prepare, daemon=True).start()
+
+    def select_area(self, job, selected):
+        global ocr_stage
+        if job != self.ocr_job:
+            return
+        ocr_stage = "selecting"
+        try:
+            ocr.select_region(self, lambda image: self.read_image(job, selected, image))
+        except Exception as e:
+            traceback.print_exc()
+            self.cancel_ocr()
+            self.status.set(f"Error: {e}")
+
+    def read_image(self, job, selected, image):
+        global ocr_stage
+        if job != self.ocr_job:
+            return
+        if image is None:
+            ocr_stage = None
+            return self.status.set("Screen capture cancelled")
+        ocr_stage = "working"
+        self.spinner.show()
+        self.status.set("Reading the screen...")
+
+        def work():
+            try:
+                text, error = ocr.read_image(image), None
+            except Exception as e:
+                traceback.print_exc()
+                text, error = "", e
+            ui_queue.put(lambda: self.speak_capture(job, selected, text, error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def speak_capture(self, job, selected, text, error):
+        global last_selection
+        if job != self.ocr_job:         # cancelled meanwhile
+            return
+        if not text:
+            self.finish_ocr()
+            return self.status.set(f"Error: {error}" if error else "No text found in that area.")
+        last_selection = selected
+        self.box.delete("1.0", "end")
+        self.box.insert("1.0", text)
+        reader.start(text)
+        self.status.set("Preparing speech...")
+        self.await_sound(job)
+
+    def await_sound(self, job):
+        if job != self.ocr_job:
+            return
+        if reader.sounding.is_set() or not reader.thread.is_alive():
+            self.finish_ocr()
+            return self.status.set("Reading screen text")
+        self.after(50, lambda: self.await_sound(job))
+
+    def finish_ocr(self):
+        global ocr_stage
+        ocr_stage = None
+        self.spinner.hide()
+
+    def cancel_ocr(self):
+        if not ocr_stage:
+            return
+        self.ocr_job += 1               # whatever is still running is now ignored
+        ocr.cancel_region()
+        reader.stop()
+        self.finish_ocr()
+        self.status.set("Screen capture cancelled")
 
     def refresh(self):
-        kokoro = cfg["en_engine"] == "kokoro"
+        current = cfg["en_engine"]
         self.engine_box.configure(state="readonly")
-        self.engine_box.set("Kokoro" if kokoro else "Piper")
-        for b in self.piper_buttons:
-            b.state(["disabled" if kokoro else "!disabled"])
+        self.engine_box.set(current.title())
+        for button in self.piper_buttons:
+            button.state(["!disabled" if current == "piper" else "disabled"])
         for lang, c in self.combos.items():
-            if lang == "en" and kokoro:
+            if lang == "en" and current == "kokoro":
                 c["values"] = engine.kokoro_voices()
                 c.set(cfg["kokoro_voice"])
+            elif lang == "en" and current == "windows":
+                names = list(engine.windows_voices())
+                c["values"] = names
+                c.set(cfg["windows_voice"] if cfg["windows_voice"] in names else (names or [""])[0])
             else:
                 c["values"] = engine.installed(lang)
                 c.set(cfg[f"{lang}_voice"])
@@ -270,14 +408,20 @@ class App(tk.Tk):
             engine.save()
             self.refresh()
             self.status.set(f"English engine: {name.title()}")
-        if name == "kokoro" and not engine.kokoro_ready():
+        if name == "windows" and not engine.windows_voices():
+            self.refresh()
+            self.status.set("No English Windows voices found (see reader.log)")
+        elif name == "kokoro" and not engine.kokoro_ready():
             self.engine_box.configure(state="disabled")     # no second download meanwhile
             self.task(lambda: engine.download_kokoro(self.say), use)
         else:
             use()
 
     def select(self, lang, name):
-        cfg["kokoro_voice" if lang == "en" and cfg["en_engine"] == "kokoro" else f"{lang}_voice"] = name
+        key = f"{lang}_voice"
+        if lang == "en" and cfg["en_engine"] != "piper":
+            key = f"{cfg['en_engine']}_voice"
+        cfg[key] = name
         engine.save()
         self.refresh()
         self.status.set(f"Using {name}")
@@ -351,4 +495,5 @@ if __name__ == "__main__":
     if "--download" in sys.argv:
         engine.download_defaults()
     else:
-        App().mainloop()
+        app = App()
+        app.mainloop()
