@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import com.example.hebrewttslocal.tts.Lfm3
 import androidx.compose.material3.CardDefaults
@@ -52,6 +53,25 @@ fun VoiceScreen(vm: AppViewModel, onSetup: () -> Unit) {
                 "LFM3 needs a 1.35 GB download and a fast phone. Check it here before using it with TalkBack.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            var accent by remember { mutableStateOf(s.lfmAccent) }
+            if (en == "lfm3") {
+                Choice("English accent", accent, listOf("us" to "American", "gb" to "British")) { accent = it; s.lfmAccent = it }
+            }
+        }
+        var confirmDelete by remember { mutableStateOf(false) }
+        if (vm.lfmInstalled) {
+            TextButton(onClick = { confirmDelete = true }, enabled = !vm.downloading) { Text("Delete LFM3 files") }
+        }
+        if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("Delete LFM3?") },
+                text = { Text("Frees about 1.35 GB and switches both languages back to Piper.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmDelete = false; vm.deleteLfm(); he = "piper"; en = "piper" }) { Text("Delete") }
+                },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
             )
         }
 

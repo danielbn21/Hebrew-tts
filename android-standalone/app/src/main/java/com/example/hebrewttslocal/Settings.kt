@@ -60,6 +60,11 @@ class Settings(context: Context) {
         get() = p.getString("lfm_voice", "female") ?: "female"
         set(v) = p.edit().putString("lfm_voice", v).apply()
 
+    /** "us" or "gb". */
+    var lfmAccent: String
+        get() = p.getString("lfm_accent", "us") ?: "us"
+        set(v) = p.edit().putString("lfm_accent", v).apply()
+
     var enVoiceUrl: String
         get() = p.getString("en_url", "") ?: ""
         set(v) = p.edit().putString("en_url", v.trim()).apply()

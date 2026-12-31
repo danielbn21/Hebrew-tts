@@ -18,7 +18,9 @@ class Lfm3(model: File, mmproj: File) : AutoCloseable {
 
     init {
         check(supported) { "This phone's processor is too old for LFM3" }
-        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+        val threads = fastCores((0 until Runtime.getRuntime().availableProcessors()).mapNotNull {
+            runCatching { File("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq").readText().trim().toLong() }.getOrNull()
+        })
         handle = Lfm3Native.load(model.path.toByteArray(), mmproj.path.toByteArray(), threads)
     }
 

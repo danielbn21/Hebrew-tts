@@ -112,7 +112,7 @@ class LocalTtsService : TextToSpeechService() {
                 var playing = 0L          // time blocked in Android's playback buffer, not synthesis
                 var bytes = 0L
                 var failed = false
-                engine().synthesizeChunk(chunk, settings, paragraphEnd, speed, pitch) { audio ->
+                engine().synthesizeChunk(chunk, settings, paragraphEnd, speed, pitch, alive = { !stopped }) { audio ->
                     if (firstMs < 0) firstMs = System.currentTimeMillis() - started
                     val p0 = System.currentTimeMillis()
                     val max = callback.maxBufferSize

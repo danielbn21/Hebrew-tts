@@ -39,7 +39,7 @@ class LocalEngine(context: Context) : Closeable {
     @Synchronized
     fun synthesizeChunk(
         text: String, settings: Settings, paragraphEnd: Boolean,
-        speed: Float, pitch: Float, sink: (ByteArray) -> Boolean,
+        speed: Float, pitch: Float, alive: () -> Boolean = { true }, sink: (ByteArray) -> Boolean,
     ) {
         val segments = splitSegments(text)
         var out = AudioBuilder(OUTPUT_RATE)
@@ -56,7 +56,10 @@ class LocalEngine(context: Context) : Closeable {
                 }
                 if (seg.text.none { it.isLetterOrDigit() }) continue
                 val scale = if (he) settings.heLengthScale else settings.enLengthScale
-                if (!lfmSpeak(seg.text, seg.lang, settings, speed / scale, pitch, sink)) return
+                val lang = if (!he && settings.lfmAccent == "gb") "en-gb" else seg.lang
+                for (sentence in lfmSentences(seg.text)) {
+                    if (!alive() || !lfmSpeak(sentence, lang, settings, speed / scale, pitch, alive, sink)) return
+                }
                 spoke = true
             } else if (he) {
                 hebrew(seg.text, settings, out)
@@ -77,7 +80,7 @@ class LocalEngine(context: Context) : Closeable {
 
     /** Returns false when the sink asked to stop. */
     private fun lfmSpeak(
-        text: String, lang: String, s: Settings, tempo: Float, pitch: Float, sink: (ByteArray) -> Boolean,
+        text: String, lang: String, s: Settings, tempo: Float, pitch: Float, alive: () -> Boolean, sink: (ByteArray) -> Boolean,
     ): Boolean {
         val engine = lfm ?: Lfm3(ModelStore.lfmModel(ctx), ModelStore.lfmMmproj(ctx)).also { lfm = it }
         val resampler = StreamResampler(24000, OUTPUT_RATE)
@@ -91,13 +94,18 @@ class LocalEngine(context: Context) : Closeable {
             more = sink(AudioEffects.process(held.toByteArray(), OUTPUT_RATE, tempo, pitch))
             held.reset()
         }
+        val pacer = Pacer(text.length / 10.0, OUTPUT_RATE * 2) { System.currentTimeMillis() }
         engine.speak(text, lang, s.lfmVoice) { pcm ->
-            val b = floatsToPcm(resampler.process(pcm))
+            val b = pacer.add(floatsToPcm(resampler.process(pcm)))
             held.write(b, 0, b.size)
             if (held.size() >= minBytes) drain()
-            more
+            more && alive()      // checked on every frame, also while audio is being held back
         }
-        if (more) drain()
+        if (more && alive()) {
+            val rest = pacer.finish()
+            held.write(rest, 0, rest.size)
+            drain()
+        }
         return more
     }
 

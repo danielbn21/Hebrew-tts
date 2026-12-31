@@ -56,6 +56,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val allReady: Boolean get() = groups.isNotEmpty() && groups.all { it.ready }
 
     var downloading by mutableStateOf(false); private set
+    var lfmInstalled by mutableStateOf(false); private set
+
+    /** Deletes the LFM3 files and puts both languages back on Piper. */
+    fun deleteLfm() {
+        if (downloading) return
+        settings.heEngine = "piper"
+        settings.enEngine = "piper"
+        for (f in listOf(ModelStore.lfmModel(ctx), ModelStore.lfmMmproj(ctx))) {
+            f.delete()
+            java.io.File(f.path + ".part").delete()
+        }
+        debugEngine?.let { e -> Thread { e.release() }.start() }
+        refresh()      // the speech service frees its copy when it has been idle
+    }
     var progress by mutableFloatStateOf(0f); private set
     var statusLine by mutableStateOf(""); private set
     var downloadError by mutableStateOf<String?>(null); private set
@@ -67,6 +81,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Re-reads what is on disk (also called when the app comes back to the foreground). */
     fun refresh() {
+        lfmInstalled = listOf(ModelStore.lfmModel(ctx), ModelStore.lfmMmproj(ctx))
+            .any { it.exists() || java.io.File(it.path + ".part").exists() }
         val items = ModelStore.items(ctx, settings)
         fun group(g: ModelStore.Group, title: String, subtitle: String, lang: Lang?): GroupState? {
             val mine = items.filter { it.group == g }
