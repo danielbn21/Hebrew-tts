@@ -46,6 +46,20 @@ class Settings(context: Context) {
         set(v) = p.edit().putBoolean("en_stress", v).apply()
 
     /** Piper voice model URL (.onnx) for English / Hebrew. Blank = the built-in default voice. */
+    /** "piper" or "lfm3", per language. */
+    var heEngine: String
+        get() = p.getString("he_engine", "piper") ?: "piper"
+        set(v) = p.edit().putString("he_engine", v).apply()
+
+    var enEngine: String
+        get() = p.getString("en_engine", "piper") ?: "piper"
+        set(v) = p.edit().putString("en_engine", v).apply()
+
+    /** "female" or "male". */
+    var lfmVoice: String
+        get() = p.getString("lfm_voice", "female") ?: "female"
+        set(v) = p.edit().putString("lfm_voice", v).apply()
+
     var enVoiceUrl: String
         get() = p.getString("en_url", "") ?: ""
         set(v) = p.edit().putString("en_url", v.trim()).apply()

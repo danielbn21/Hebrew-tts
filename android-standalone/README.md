@@ -71,8 +71,16 @@ server's output for the same sentence - the tokenizer is the first suspect.
 * `Expander` mirrors upstream behaviour, including quirks (e.g. "1,000" with a comma is left unspoken).
 * `core/PhonikudData.kt` is generated: `python tools/gen_phonikud_data.py`.
 
+## LFM3 (experimental engine)
+
+**Voice** > **Engine** switches Hebrew and/or English from Piper to LFM3-Audio-2B, then **Setup** downloads
+about 1.35 GB. It runs on the CPU through llama.cpp (fetched by CMake at build time, so the build needs
+internet). It needs an arm64 phone with dot-product instructions (or x86_64) and well over 2 GB of free RAM.
+The comma pause does not apply to LFM3, which makes its own pauses inside a sentence.
+
 ## Licences - please read before sharing the APK
 
+* LFM3-Audio is under the LFM Open License v1.0; read it before sharing (it limits commercial use).
 * eSpeak NG is **GPL-3.0** and is compiled into this app, so a distributed APK must be offered under
   GPL-3.0 with source (`app/src/main/cpp/espeak-ng/COPYING`). Private use is fine.
 * The phonikud-tts voices are published for **non-commercial** use; check their model cards.

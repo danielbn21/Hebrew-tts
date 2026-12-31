@@ -9,6 +9,7 @@ import com.example.hebrewttslocal.core.HebrewPhonemizer
 import com.example.hebrewttslocal.core.resample
 import com.example.hebrewttslocal.core.splitSegments
 import com.example.hebrewttslocal.nlp.PhonikudModel
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 
 /**
@@ -28,20 +29,76 @@ class LocalEngine(context: Context) : Closeable {
     private var heVoiceFile: String? = null
     private var enVoice: PiperVoice? = null
     private var enVoiceFile: String? = null
+    private var lfm: Lfm3? = null
 
     /**
-     * Raw PCM for one chunk of text (mono, 16-bit little-endian, [OUTPUT_RATE] Hz).
-     * Speech is cut at punctuation; each piece is trimmed to its sound and followed by exactly the
-     * pause the user configured. [paragraphEnd] makes the silence at the end as long as a paragraph pause.
+     * Speaks one chunk as 16-bit mono PCM at [OUTPUT_RATE], handed to [sink] as soon as it is ready:
+     * one block per Piper segment, many small blocks from LFM3. [speed] and [pitch] are applied here.
+     * [sink] returns false to stop.
      */
     @Synchronized
-    fun synthesizeChunk(text: String, settings: Settings, paragraphEnd: Boolean = false): ByteArray {
-        val out = AudioBuilder(OUTPUT_RATE)
-        for (seg in splitSegments(text)) {
-            if (seg.lang == "he") hebrew(seg.text, settings, out) else english(seg.text, settings, out)
+    fun synthesizeChunk(
+        text: String, settings: Settings, paragraphEnd: Boolean,
+        speed: Float, pitch: Float, sink: (ByteArray) -> Boolean,
+    ) {
+        val segments = splitSegments(text)
+        var out = AudioBuilder(OUTPUT_RATE)
+        var spoke = false
+        fun send(pcm: ByteArray, tempo: Float) =
+            pcm.isEmpty() || sink(AudioEffects.process(pcm, OUTPUT_RATE, tempo, pitch))
+        for (seg in segments) {
+            val he = seg.lang == "he"
+            if ((if (he) settings.heEngine else settings.enEngine) == "lfm3") {
+                // keep the order: anything Piper made so far goes first
+                if (out.sizeSamples > 0) {
+                    if (!send(out.toPcm(), speed)) return
+                    out = AudioBuilder(OUTPUT_RATE)
+                }
+                if (seg.text.none { it.isLetterOrDigit() }) continue
+                val scale = if (he) settings.heLengthScale else settings.enLengthScale
+                if (!lfmSpeak(seg.text, seg.lang, settings, speed / scale, pitch, sink)) return
+                spoke = true
+            } else if (he) {
+                hebrew(seg.text, settings, out)
+            } else {
+                english(seg.text, settings, out)
+            }
         }
-        if (paragraphEnd) out.padTrailingTo(settings.pauseParagraph)
-        return out.toPcm()
+        if (paragraphEnd) {
+            out.padTrailingTo(settings.pauseParagraph)
+        }
+        if (!send(out.toPcm(), speed)) return
+        // AudioBuilder ignores silence without speech, so pauses after LFM3 audio are sent directly
+        if (spoke && out.sizeSamples == 0) {
+            val pause = if (paragraphEnd) settings.pauseParagraph else settings.pauseSentence
+            sink(ByteArray((pause * OUTPUT_RATE).toInt() * 2))
+        }
+    }
+
+    /** Returns false when the sink asked to stop. */
+    private fun lfmSpeak(
+        text: String, lang: String, s: Settings, tempo: Float, pitch: Float, sink: (ByteArray) -> Boolean,
+    ): Boolean {
+        val engine = lfm ?: Lfm3(ModelStore.lfmModel(ctx), ModelStore.lfmMmproj(ctx)).also { lfm = it }
+        val resampler = StreamResampler(24000, OUTPUT_RATE)
+        // Time-stretching needs some audio to work with, so collect half a second when it is on.
+        val plain = Math.abs(tempo - 1f) < 0.01f && Math.abs(pitch - 1f) < 0.01f
+        val minBytes = if (plain) 1 else OUTPUT_RATE
+        val held = ByteArrayOutputStream()
+        var more = true
+        fun drain() {
+            if (held.size() == 0) return
+            more = sink(AudioEffects.process(held.toByteArray(), OUTPUT_RATE, tempo, pitch))
+            held.reset()
+        }
+        engine.speak(text, lang, s.lfmVoice) { pcm ->
+            val b = floatsToPcm(resampler.process(pcm))
+            held.write(b, 0, b.size)
+            if (held.size() >= minBytes) drain()
+            more
+        }
+        if (more) drain()
+        return more
     }
 
     /** Human readable trace of what each segment turns into (for checking against the server). */
@@ -49,7 +106,9 @@ class LocalEngine(context: Context) : Closeable {
     fun describe(text: String, settings: Settings): String {
         val sb = StringBuilder()
         for (seg in splitSegments(text)) {
-            if (seg.lang == "he") {
+            if ((if (seg.lang == "he") settings.heEngine else settings.enEngine) == "lfm3") {
+                sb.append("[").append(seg.lang).append("] ").append(seg.text).append("\n  LFM3 reads the text directly (no phonemes)\n\n")
+            } else if (seg.lang == "he") {
                 val nikud = loadPhonikud().addDiacritics(seg.text)
                 sb.append("[he] ").append(seg.text).append('\n')
                 sb.append("  nikud:    ").append(nikud).append('\n')
@@ -121,6 +180,7 @@ class LocalEngine(context: Context) : Closeable {
         phonikud?.close(); phonikud = null
         heVoice?.close(); heVoice = null; heVoiceFile = null
         enVoice?.close(); enVoice = null; enVoiceFile = null
+        lfm?.close(); lfm = null
     }
 
     override fun close() = release()

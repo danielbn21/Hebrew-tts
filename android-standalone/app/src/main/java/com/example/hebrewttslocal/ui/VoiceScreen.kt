@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import com.example.hebrewttslocal.tts.Lfm3
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
@@ -35,6 +37,23 @@ fun VoiceScreen(vm: AppViewModel, onSetup: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (!vm.allReady) ModelsBanner(vm.missingMb, onSetup)
+
+        SectionHeader("Engine")
+        var he by remember { mutableStateOf(s.heEngine) }
+        var en by remember { mutableStateOf(s.enEngine) }
+        var voice by remember { mutableStateOf(s.lfmVoice) }
+        val lfmOptions = if (Lfm3.supported) listOf("piper" to "Piper", "lfm3" to "LFM3 (experimental)")
+            else listOf("piper" to "Piper")
+        Choice("Hebrew", he, lfmOptions) { he = it; s.heEngine = it; vm.refresh() }
+        Choice("English", en, lfmOptions) { en = it; s.enEngine = it; vm.refresh() }
+        if (he == "lfm3" || en == "lfm3") {
+            Choice("LFM3 voice", voice, listOf("female" to "Female", "male" to "Male")) { voice = it; s.lfmVoice = it }
+            Text(
+                "LFM3 needs a 1.35 GB download and a fast phone. Check it here before using it with TalkBack.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         SectionHeader("Hebrew")
         // Piper's length_scale is "lower = faster"; the screen shows the more natural "speed" instead.
@@ -62,6 +81,16 @@ fun VoiceScreen(vm: AppViewModel, onSetup: () -> Unit) {
                 Text("Experimental", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = stress, onCheckedChange = { stress = it; s.enKeepStress = it })
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, selected: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        for ((value, name) in options) {
+            FilterChip(selected = selected == value, onClick = { onPick(value) }, label = { Text(name) })
         }
     }
 }

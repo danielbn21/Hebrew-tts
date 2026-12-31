@@ -68,14 +68,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-reads what is on disk (also called when the app comes back to the foreground). */
     fun refresh() {
         val items = ModelStore.items(ctx, settings)
-        fun group(g: ModelStore.Group, title: String, subtitle: String, lang: Lang?): GroupState {
+        fun group(g: ModelStore.Group, title: String, subtitle: String, lang: Lang?): GroupState? {
             val mine = items.filter { it.group == g }
+            if (mine.isEmpty()) return null
             return GroupState(title, subtitle, mine.all { it.present }, mine.filter { !it.present }.sumOf { it.approxMb }, lang)
         }
-        groups = listOf(
+        groups = listOfNotNull(
             group(ModelStore.Group.PHONIKUD, "Hebrew diacritics", "Phonikud + tokenizer", null),
             group(ModelStore.Group.HEBREW, "Hebrew voice", ModelStore.heLabel(settings), Lang.HEBREW),
             group(ModelStore.Group.ENGLISH, "English voice", ModelStore.enLabel(settings), Lang.ENGLISH),
+            group(ModelStore.Group.LFM3, "LFM3 (experimental)", "LFM3-Audio-2B", null),
         )
         missingMb = items.filter { !it.present }.sumOf { it.approxMb }
         installed = ModelStore.installedVoices(ctx, settings)

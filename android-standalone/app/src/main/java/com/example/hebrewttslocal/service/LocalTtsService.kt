@@ -12,7 +12,6 @@ import android.util.Log
 import com.example.hebrewttslocal.ModelStore
 import com.example.hebrewttslocal.Settings
 import com.example.hebrewttslocal.core.Chunker
-import com.example.hebrewttslocal.tts.AudioEffects
 import com.example.hebrewttslocal.tts.Diagnostics
 import com.example.hebrewttslocal.tts.LocalEngine
 import java.util.Locale
@@ -110,23 +109,31 @@ class LocalTtsService : TextToSpeechService() {
             for ((chunk, paragraphEnd) in jobs) {
                 if (stopped) return
                 val t0 = System.currentTimeMillis()
-                val raw = engine().synthesizeChunk(chunk, settings, paragraphEnd)
-                val took = System.currentTimeMillis() - t0
-                if (raw.isEmpty()) continue
-                if (firstMs < 0) firstMs = System.currentTimeMillis() - started
-                val audio = AudioEffects.process(raw, LocalEngine.OUTPUT_RATE, speed, pitch)
-                synthMs += took
-                audioMs += audio.size / 2 * 1000L / LocalEngine.OUTPUT_RATE
-                made++
-                // If "took" is longer than "audio", playback has to wait for synthesis between chunks.
-                Log.i(TAG, "chunk ${chunk.length} chars: took $took ms, audio ${audio.size / 2 * 1000L / LocalEngine.OUTPUT_RATE} ms")
-                val max = callback.maxBufferSize
-                var off = 0
-                while (off < audio.size && !stopped) {
-                    val n = minOf(max, audio.size - off)
-                    if (callback.audioAvailable(audio, off, n) != TextToSpeech.SUCCESS) return
-                    off += n
+                var playing = 0L          // time blocked in Android's playback buffer, not synthesis
+                var bytes = 0L
+                var failed = false
+                engine().synthesizeChunk(chunk, settings, paragraphEnd, speed, pitch) { audio ->
+                    if (firstMs < 0) firstMs = System.currentTimeMillis() - started
+                    val p0 = System.currentTimeMillis()
+                    val max = callback.maxBufferSize
+                    var off = 0
+                    while (off < audio.size && !stopped && !failed) {
+                        val n = minOf(max, audio.size - off)
+                        failed = callback.audioAvailable(audio, off, n) != TextToSpeech.SUCCESS
+                        off += n
+                    }
+                    playing += System.currentTimeMillis() - p0
+                    bytes += audio.size
+                    !stopped && !failed
                 }
+                if (failed) return
+                if (bytes == 0L) continue
+                val took = System.currentTimeMillis() - t0 - playing
+                val ms = bytes / 2 * 1000L / LocalEngine.OUTPUT_RATE
+                synthMs += took
+                audioMs += ms
+                made++
+                Log.i(TAG, "chunk ${chunk.length} chars: took $took ms, audio $ms ms")
             }
             Diagnostics.record(made, firstMs.coerceAtLeast(0), synthMs, audioMs)
             callback.done()

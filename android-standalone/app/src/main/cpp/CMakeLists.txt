@@ -25,3 +25,33 @@ add_library(espeakjni SHARED espeak_jni.cpp)
 target_link_libraries(espeakjni espeak-ng log m)
 # Android 15+ devices use 16 KB memory pages
 target_link_options(espeakjni PRIVATE -Wl,-z,max-page-size=16384)
+
+# ---------------------------------------------------------------- LFM3-Audio (llama.cpp v0.8.0)
+# Downloaded at configure time, so the build needs internet.
+include(FetchContent)
+set(BUILD_SHARED_LIBS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(LLAMA_BUILD_COMMON OFF)
+set(LLAMA_BUILD_TESTS OFF)
+set(LLAMA_BUILD_TOOLS OFF)
+set(LLAMA_BUILD_EXAMPLES OFF)
+set(LLAMA_BUILD_SERVER OFF)
+set(LLAMA_BUILD_APP OFF)
+set(LLAMA_BUILD_MTMD ON)
+set(MTMD_VIDEO OFF)
+set(LLAMA_OPENSSL OFF)
+set(GGML_NATIVE OFF)
+set(GGML_OPENMP OFF)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    # Needs a 2018-or-newer CPU; the app checks before loading this library (Lfm3.supported).
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+endif()
+# A debug APK would otherwise compile the model code without optimisation (far too slow).
+add_compile_options(-O3 -DNDEBUG)
+FetchContent_Declare(llamacpp
+    URL https://github.com/ggml-org/llama.cpp/archive/8642541b255bfb5dc39cd351a178be09013a55d6.tar.gz)
+FetchContent_MakeAvailable(llamacpp)
+
+add_library(lfmjni SHARED lfm_jni.cpp)
+target_link_libraries(lfmjni mtmd llama ggml log)
+target_link_options(lfmjni PRIVATE -Wl,-z,max-page-size=16384)

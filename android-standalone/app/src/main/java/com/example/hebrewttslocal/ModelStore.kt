@@ -20,7 +20,7 @@ object ModelStore {
     /** Marks a voice that was imported from a file on the phone (never downloaded). */
     const val LOCAL_PREFIX = "local://"
 
-    enum class Group { PHONIKUD, HEBREW, ENGLISH }
+    enum class Group { PHONIKUD, HEBREW, ENGLISH, LFM3 }
 
     class Item(val label: String, val url: String, val file: File, val approxMb: Int, val group: Group) {
         val present: Boolean get() = file.exists() && file.length() > 0
@@ -30,6 +30,12 @@ object ModelStore {
 
     fun phonikudModel(ctx: Context) = File(dir(ctx), "phonikud-1.0.int8.onnx")
     fun tokenizerFile(ctx: Context) = File(dir(ctx), "tokenizer.json")
+
+    private const val LFM_REPO = "$HF/LiquidAI/LFM3-Audio-2B-GGUF/resolve/main"
+    private const val LFM_MODEL = "LFM3-Audio-2B-Q4_0.gguf"
+    private const val LFM_MMPROJ = "mmproj-LFM3-Audio-2B-Q8_0.gguf"
+    fun lfmModel(ctx: Context) = File(dir(ctx), LFM_MODEL)
+    fun lfmMmproj(ctx: Context) = File(dir(ctx), LFM_MMPROJ)
 
     // ------------------------------------------------------------------ voice naming
 
@@ -122,16 +128,25 @@ object ModelStore {
 
     // ------------------------------------------------------------------ what to download
 
-    fun items(ctx: Context, s: Settings): List<Item> = listOf(
-        Item("Hebrew diacritics model (Phonikud, int8)",
-            "$HF/thewh1teagle/phonikud-onnx/resolve/main/phonikud-1.0.int8.onnx", phonikudModel(ctx), 300, Group.PHONIKUD),
-        Item("Phonikud tokenizer",
-            "$HF/dicta-il/dictabert-large-char-menaked/resolve/main/tokenizer.json", tokenizerFile(ctx), 1, Group.PHONIKUD),
-        Item("Hebrew voice (${heLabel(s)})", heUrl(s), heModel(ctx, s), 60, Group.HEBREW),
-        Item("Hebrew voice config", heConfigUrl(s), heConfig(ctx, s), 1, Group.HEBREW),
-        Item("English voice (${enLabel(s)})", enUrl(s), enModel(ctx, s), 60, Group.ENGLISH),
-        Item("English voice config", enConfigUrl(s), enConfig(ctx, s), 1, Group.ENGLISH),
-    )
+    /** Only what the selected engines need. */
+    fun items(ctx: Context, s: Settings): List<Item> = buildList {
+        if (s.heEngine != "lfm3") {
+            add(Item("Hebrew diacritics model (Phonikud, int8)",
+                "$HF/thewh1teagle/phonikud-onnx/resolve/main/phonikud-1.0.int8.onnx", phonikudModel(ctx), 300, Group.PHONIKUD))
+            add(Item("Phonikud tokenizer",
+                "$HF/dicta-il/dictabert-large-char-menaked/resolve/main/tokenizer.json", tokenizerFile(ctx), 1, Group.PHONIKUD))
+            add(Item("Hebrew voice (${heLabel(s)})", heUrl(s), heModel(ctx, s), 60, Group.HEBREW))
+            add(Item("Hebrew voice config", heConfigUrl(s), heConfig(ctx, s), 1, Group.HEBREW))
+        }
+        if (s.enEngine != "lfm3") {
+            add(Item("English voice (${enLabel(s)})", enUrl(s), enModel(ctx, s), 60, Group.ENGLISH))
+            add(Item("English voice config", enConfigUrl(s), enConfig(ctx, s), 1, Group.ENGLISH))
+        }
+        if (s.heEngine == "lfm3" || s.enEngine == "lfm3") {
+            add(Item("LFM3 model", "$LFM_REPO/$LFM_MODEL", lfmModel(ctx), 1050, Group.LFM3))
+            add(Item("LFM3 audio decoder", "$LFM_REPO/$LFM_MMPROJ", lfmMmproj(ctx), 304, Group.LFM3))
+        }
+    }
 
     fun missing(ctx: Context, s: Settings) = items(ctx, s).filter { !it.present }
 
