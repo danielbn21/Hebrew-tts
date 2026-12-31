@@ -106,35 +106,44 @@ class LocalTtsService : TextToSpeechService() {
             var synthMs = 0L
             var audioMs = 0L
             var made = 0
+            var failed = false
+            var playing = 0L             // time blocked in Android's playback buffer, not synthesis
+            fun send(audio: ByteArray): Boolean {
+                if (audio.isNotEmpty() && firstMs < 0) firstMs = System.currentTimeMillis() - started
+                val p0 = System.currentTimeMillis()
+                val max = callback.maxBufferSize
+                var off = 0
+                while (off < audio.size && !stopped && !failed) {
+                    val n = minOf(max, audio.size - off)
+                    failed = callback.audioAvailable(audio, off, n) != TextToSpeech.SUCCESS
+                    off += n
+                }
+                playing += System.currentTimeMillis() - p0
+                return !stopped && !failed
+            }
+            // LFM3 is often slower than real time: keep everything, then play it in one piece
+            val hold = settings.lfmSmooth && (settings.heEngine == "lfm3" || settings.enEngine == "lfm3")
+            val held = java.io.ByteArrayOutputStream()
             for ((chunk, paragraphEnd) in jobs) {
                 if (stopped) return
                 val t0 = System.currentTimeMillis()
-                var playing = 0L          // time blocked in Android's playback buffer, not synthesis
+                val playedBefore = playing
                 var bytes = 0L
-                var failed = false
                 engine().synthesizeChunk(chunk, settings, paragraphEnd, speed, pitch, alive = { !stopped }) { audio ->
-                    if (firstMs < 0) firstMs = System.currentTimeMillis() - started
-                    val p0 = System.currentTimeMillis()
-                    val max = callback.maxBufferSize
-                    var off = 0
-                    while (off < audio.size && !stopped && !failed) {
-                        val n = minOf(max, audio.size - off)
-                        failed = callback.audioAvailable(audio, off, n) != TextToSpeech.SUCCESS
-                        off += n
-                    }
-                    playing += System.currentTimeMillis() - p0
                     bytes += audio.size
-                    !stopped && !failed
+                    if (hold) { held.write(audio, 0, audio.size); !stopped } else send(audio)
                 }
                 if (failed) return
                 if (bytes == 0L) continue
-                val took = System.currentTimeMillis() - t0 - playing
+                val took = System.currentTimeMillis() - t0 - (playing - playedBefore)
                 val ms = bytes / 2 * 1000L / LocalEngine.OUTPUT_RATE
                 synthMs += took
                 audioMs += ms
                 made++
                 Log.i(TAG, "chunk ${chunk.length} chars: took $took ms, audio $ms ms")
             }
+            if (hold && !stopped) send(held.toByteArray())
+            if (failed) return
             Diagnostics.record(made, firstMs.coerceAtLeast(0), synthMs, audioMs)
             callback.done()
         } catch (e: Throwable) {

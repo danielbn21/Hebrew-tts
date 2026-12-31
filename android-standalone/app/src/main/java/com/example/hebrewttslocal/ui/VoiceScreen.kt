@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import com.example.hebrewttslocal.tts.Lfm3
@@ -59,21 +60,13 @@ fun VoiceScreen(vm: AppViewModel, onSetup: () -> Unit) {
                 Choice("English accent", accent, listOf("us" to "American", "gb" to "British")) { accent = it; s.lfmAccent = it }
             }
         }
-        var confirmDelete by remember { mutableStateOf(false) }
-        if (vm.lfmInstalled) {
-            TextButton(onClick = { confirmDelete = true }, enabled = !vm.downloading) { Text("Delete LFM3 files") }
+        if (he == "lfm3" || en == "lfm3") {
+            var smooth by remember { mutableStateOf(s.lfmSmooth) }
+            Choice("LFM3 playback", if (smooth) "smooth" else "fast", listOf("smooth" to "Smooth", "fast" to "Fast start")) {
+                smooth = it == "smooth"; s.lfmSmooth = smooth
+            }
         }
-        if (confirmDelete) {
-            AlertDialog(
-                onDismissRequest = { confirmDelete = false },
-                title = { Text("Delete LFM3?") },
-                text = { Text("Frees about 1.35 GB and switches both languages back to Piper.") },
-                confirmButton = {
-                    TextButton(onClick = { confirmDelete = false; vm.deleteLfm(); he = "piper"; en = "piper" }) { Text("Delete") }
-                },
-                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-            )
-        }
+        DeleteLfm(vm) { he = "piper"; en = "piper" }
 
         SectionHeader("Hebrew")
         // Piper's length_scale is "lower = faster"; the screen shows the more natural "speed" instead.
@@ -112,6 +105,24 @@ private fun Choice(label: String, selected: String, options: List<Pair<String, S
         for ((value, name) in options) {
             FilterChip(selected = selected == value, onClick = { onPick(value) }, label = { Text(name) })
         }
+    }
+}
+
+/** Always visible, so it is easy to find; disabled when there is nothing to delete. */
+@Composable
+fun DeleteLfm(vm: AppViewModel, onDeleted: () -> Unit = {}) {
+    var confirm by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { confirm = true }, enabled = vm.lfmInstalled && !vm.downloading, modifier = Modifier.fillMaxWidth()) {
+        Text(if (vm.lfmInstalled) "Delete LFM3 model and voices" else "LFM3 is not downloaded")
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Delete LFM3?") },
+            text = { Text("Frees about 1.35 GB and switches both languages back to Piper.") },
+            confirmButton = { TextButton(onClick = { confirm = false; vm.deleteLfm(); onDeleted() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        )
     }
 }
 

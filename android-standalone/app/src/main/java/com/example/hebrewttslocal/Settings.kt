@@ -65,6 +65,11 @@ class Settings(context: Context) {
         get() = p.getString("lfm_accent", "us") ?: "us"
         set(v) = p.edit().putString("lfm_accent", v).apply()
 
+    /** LFM3 only: generate the whole request before playing, so there are no gaps. */
+    var lfmSmooth: Boolean
+        get() = p.getBoolean("lfm_smooth", true)
+        set(v) = p.edit().putBoolean("lfm_smooth", v).apply()
+
     var enVoiceUrl: String
         get() = p.getString("en_url", "") ?: ""
         set(v) = p.edit().putString("en_url", v.trim()).apply()

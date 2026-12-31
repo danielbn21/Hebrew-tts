@@ -57,7 +57,7 @@ class LocalEngine(context: Context) : Closeable {
                 if (seg.text.none { it.isLetterOrDigit() }) continue
                 val scale = if (he) settings.heLengthScale else settings.enLengthScale
                 val lang = if (!he && settings.lfmAccent == "gb") "en-gb" else seg.lang
-                for (sentence in lfmSentences(seg.text)) {
+                for (sentence in if (settings.lfmSmooth) listOf(seg.text) else lfmSentences(seg.text)) {
                     if (!alive() || !lfmSpeak(sentence, lang, settings, speed / scale, pitch, alive, sink)) return
                 }
                 spoke = true

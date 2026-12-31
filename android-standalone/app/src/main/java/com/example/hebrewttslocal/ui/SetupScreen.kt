@@ -88,6 +88,8 @@ fun SetupScreen(vm: AppViewModel) {
             )
         }
 
+        if (vm.lfmInstalled) DeleteLfm(vm)
+
         if (vm.downloading) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                 Text(vm.statusLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
